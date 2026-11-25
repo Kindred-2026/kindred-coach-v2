@@ -19,7 +19,13 @@ function isTimeZone(value: string): boolean {
 
 const updateMe = z
   .object({
-    displayName: z.string().trim().min(1).max(80),
+    // A name is one line of ordinary characters: no line breaks or other control characters.
+    displayName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^\P{Cc}*$/u),
     timezone: z.string().max(64).refine(isTimeZone, "Not a known time zone"),
   })
   .partial()

@@ -1,4 +1,12 @@
-import { consents, type Db, sessions, type User } from "@kindred/db";
+import {
+  chatUsage,
+  consents,
+  conversations,
+  type Db,
+  messages,
+  sessions,
+  type User,
+} from "@kindred/db";
 import { asc, eq } from "drizzle-orm";
 
 type Reader = (db: Db, userId: string) => PromiseLike<unknown[]>;
@@ -35,6 +43,41 @@ export const USER_DATA_TABLES = {
       .from(sessions)
       .where(eq(sessions.userId, userId))
       .orderBy(asc(sessions.createdAt)),
+  conversations: (db, userId) =>
+    db
+      .select({
+        id: conversations.id,
+        createdAt: conversations.createdAt,
+        updatedAt: conversations.updatedAt,
+      })
+      .from(conversations)
+      .where(eq(conversations.userId, userId))
+      .orderBy(asc(conversations.id)),
+  // Everything said in both directions. "crisis_support" marks the app's own fixed
+  // message; "assistant" marks a reply written by the AI model named beside it, with
+  // why it stopped and its size in tokens (the model provider's unit of text).
+  messages: (db, userId) =>
+    db
+      .select({
+        conversationId: messages.conversationId,
+        role: messages.role,
+        content: messages.content,
+        model: messages.model,
+        stopReason: messages.stopReason,
+        inputTokens: messages.inputTokens,
+        outputTokens: messages.outputTokens,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .where(eq(messages.userId, userId))
+      .orderBy(asc(messages.id)),
+  // How many coach replies were asked for on each day.
+  chat_usage: (db, userId) =>
+    db
+      .select({ day: chatUsage.day, replies: chatUsage.replies })
+      .from(chatUsage)
+      .where(eq(chatUsage.userId, userId))
+      .orderBy(asc(chatUsage.day)),
 } satisfies Record<string, Reader>;
 
 /** Everything held about one person, in a form they can read and keep. */

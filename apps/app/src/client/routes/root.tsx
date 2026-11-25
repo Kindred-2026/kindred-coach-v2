@@ -66,6 +66,12 @@ function SignedIn({ profile }: { profile: Profile }) {
         </Link>
         <nav className="flex items-center gap-1 text-sm">
           <Link
+            to="/"
+            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
+          >
+            Coach
+          </Link>
+          <Link
             to="/account"
             className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
           >

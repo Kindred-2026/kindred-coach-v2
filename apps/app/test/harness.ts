@@ -1,9 +1,11 @@
 import { accountDeletions, createDb, users } from "@kindred/db";
 import pg from "pg";
 import { inject } from "vitest";
+import { type ChatEvent, parseChatEvents } from "../src/shared/chat.ts";
 import { CONSENT_VERSION } from "../src/shared/legal.ts";
 import { createApp } from "../src/worker/app.ts";
 import type { Bindings } from "../src/worker/env.ts";
+import { ANTHROPIC_API_KEY, createFakeAnthropic } from "./fake-anthropic.ts";
 import {
   AUTH0_DOMAIN,
   CLIENT_ID,
@@ -62,7 +64,13 @@ export class Browser {
 export async function createHarness(options: { auth0Domain?: string } = {}) {
   const databaseUrl = inject("databaseUrl");
   const auth0: FakeAuth0 = await createFakeAuth0();
-  const app = createApp({ fetch: auth0.fetch });
+  const anthropic = createFakeAnthropic();
+  // The app's whole network: each outside company is played by its stand-in.
+  const network: typeof fetch = (input, init) => {
+    const host = new URL(input instanceof Request ? input.url : input).host;
+    return host === anthropic.host ? anthropic.fetch(input, init) : auth0.fetch(input, init);
+  };
+  const app = createApp({ fetch: network });
   const env: Bindings = {
     HYPERDRIVE: { connectionString: databaseUrl },
     APP_BASE_URL: APP_ORIGIN,
@@ -70,6 +78,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     AUTH0_CLIENT_ID: CLIENT_ID,
     AUTH0_CLIENT_SECRET: CLIENT_SECRET,
     SESSION_SECRET: "test-session-secret-0123456789-abcdefghij",
+    ANTHROPIC_API_KEY: ANTHROPIC_API_KEY,
   };
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
@@ -79,6 +88,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     app,
     env,
     auth0,
+    anthropic,
     db,
     browser: () => new Browser(app, env),
     /** Walks a browser through the complete sign-in round trip. */
@@ -101,17 +111,34 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
         healthInformation: true,
       });
     },
+    /** Sends a chat message as the coach screen does and collects the events that come back. */
+    async say(browser: Browser, content: string, conversationId?: string) {
+      const res = await browser.send("POST", "/api/chat/messages", {
+        content,
+        ...(conversationId === undefined ? {} : { conversationId }),
+      });
+      return { res, events: res.status === 200 ? await readEvents(res) : [] };
+    },
     async reset() {
       await db.delete(users);
       await db.delete(accountDeletions);
       auth0.network.down = false;
       auth0.management.authorised = true;
       auth0.deletedUsers.length = 0;
+      anthropic.reset();
     },
     async close() {
       await pool.end();
     },
   };
+}
+
+/** Reads a chat response to its end and returns the events in the order they were sent. */
+export async function readEvents(res: Response): Promise<ChatEvent[]> {
+  // The same parser the web app uses, so the tests read the stream as a browser would.
+  const { events, rest } = parseChatEvents(await res.text());
+  if (rest !== "") throw new Error("The event stream ended part-way through an event");
+  return events;
 }
 
 export type Harness = Awaited<ReturnType<typeof createHarness>>;

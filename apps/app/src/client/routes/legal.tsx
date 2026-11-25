@@ -34,11 +34,16 @@ export function Privacy() {
             From you: the province or territory you live in, your confirmation that you are 18 or
             older, a display name if you set one, and your time zone.
           </li>
+          <li>
+            What you write to the coach and the replies you are shown, kept as conversations, and
+            how many replies you ask for each day.
+          </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
           <li>
-            Technical logs: the time, the page address, error codes and an internal account number.
-            Never anything you write.
+            Technical logs: the time, the page address, error codes, an internal account number, and
+            for each coach reply its size and how long it took. Never anything you or the coach
+            write. Nothing is logged when crisis helplines are shown.
           </li>
         </ul>
         <p>
@@ -49,8 +54,14 @@ export function Privacy() {
 
       <Section title="Why we collect it">
         <p>
-          To run your account, to show times correctly, to keep the service secure, and to confirm
-          we are allowed to offer it to you. It is never sold and never used for advertising.
+          To run your account, to give you the coach's replies, to show times correctly, to keep the
+          service secure and limit misuse, and to confirm we are allowed to offer it to you. It is
+          never sold and never used for advertising.
+        </p>
+        <p>
+          Every message you send to the coach is first checked automatically, by word patterns and
+          by an AI model, for signs that you or someone else may be in danger. If it finds any, you
+          are shown crisis helplines in place of a reply. No person reviews the result.
         </p>
       </Section>
 
@@ -63,6 +74,14 @@ export function Privacy() {
           <li>
             <strong>PlanetScale</strong> (PlanetScale, Inc., United States) hosts the database, in
             Montreal, Canada.
+          </li>
+          <li>
+            <strong>Anthropic</strong> (Anthropic, PBC, United States) provides the AI models that
+            write the coach's replies and check messages for signs of danger. Each time you send a
+            message, it and the recent part of that conversation are sent to Anthropic in the United
+            States, along with the name you have asked to be called if you set one, and nothing else
+            about you. Anthropic deletes them within 30 days; messages it flags as breaking its
+            usage rules can be kept for up to two years. It does not use them to train its models.
           </li>
           <li>
             <strong>Cloudflare</strong> (Cloudflare, Inc., United States) delivers the app and runs
@@ -80,11 +99,13 @@ export function Privacy() {
 
       <Section title="How long we keep it">
         <p>
-          While your account is open. Sign-in sessions end after 30 days, or after 7 days without
-          use, and are then deleted. When you delete your account, everything in it is removed from
-          our database straight away and your login is removed from Auth0. We keep a record that a
-          deletion happened, with no personal details in it. Copies in database backups disappear as
-          those backups expire.
+          While your account is open. Conversations with the coach stay until you delete them: one
+          at a time from the Coach page, or all together with your account. Sign-in sessions end
+          after 30 days, or after 7 days without use, and are then deleted. When you delete your
+          account, everything in it is removed from our database straight away and your login is
+          removed from Auth0. Copies of recent messages held by Anthropic are deleted on its own
+          schedule, described above. We keep a record that a deletion happened, with no personal
+          details in it. Copies in database backups disappear as those backups expire.
         </p>
       </Section>
 
@@ -97,7 +118,8 @@ export function Privacy() {
             <strong>Correct it:</strong> write to us and we will fix anything that is wrong.
           </li>
           <li>
-            <strong>Delete it:</strong> delete your account from your Account page at any time.
+            <strong>Delete it:</strong> delete any conversation from the Coach page, or your whole
+            account from your Account page, at any time.
           </li>
           <li>
             <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed
@@ -138,6 +160,19 @@ export function Terms() {
           Kindred Coach is a wellbeing tool. It is not medical care. It does not diagnose, assess or
           treat any condition, and it does not replace a doctor, pharmacist or other professional.
           Do not use it to make decisions about medication.
+        </p>
+      </Section>
+
+      <Section title="The coach is an AI">
+        <p>
+          The coach's replies are written by an AI model, not by a person, and nobody reads your
+          conversations as they happen. The coach can be wrong, can misunderstand you, and can sound
+          more certain than it should. Treat what it says as something to think about, not as advice
+          to act on, and check anything important with a qualified person.
+        </p>
+        <p>
+          To keep the service fair and affordable there is a limit on how many replies you can ask
+          for each day. Crisis helplines are always shown, whatever the limit.
         </p>
       </Section>
 

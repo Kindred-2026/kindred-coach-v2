@@ -11,6 +11,8 @@ export interface Bindings {
   AUTH0_CLIENT_SECRET: string;
   /** Encrypts the session cookie. At least 32 random characters. */
   SESSION_SECRET: string;
+  /** Anthropic API key. Used only for the coach's replies and the safety screen. */
+  ANTHROPIC_API_KEY: string;
 }
 
 export interface Variables {

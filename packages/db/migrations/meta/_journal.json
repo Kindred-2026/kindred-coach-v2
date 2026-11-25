@@ -15,6 +15,13 @@
       "when": 1795582205989,
       "tag": "0001_consent_and_account_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795585888737,
+      "tag": "0002_chat",
+      "breakpoints": true
     }
   ]
 }
