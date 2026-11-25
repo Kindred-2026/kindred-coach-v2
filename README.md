@@ -4,8 +4,10 @@
 
 An AI wellness-coaching web app. This repository is the second version, rebuilt from scratch.
 
-So far it contains the foundation: the web app shell, sign-in, the database, and the
-pipeline that tests and ships it. The coach, check-ins, reminders and billing come next.
+So far it contains the foundation (the web app shell, sign-in, the database, and the
+pipeline that tests and ships it) and the privacy basics: a recorded agreement and age
+confirmation before anything else, a download of everything held about a person, and
+account deletion. The coach, check-ins, reminders and billing come next.
 
 ## How it is put together
 
@@ -66,8 +68,30 @@ These exist because the first version broke each of them.
   from the request.
 - **Anything that changes data must come from our own pages.** The server rejects
   write requests whose `Origin` is not the app.
+- **Nothing is collected before agreement.** A new account sees only the agreement
+  screen. Every route beyond the bare account uses `requireOnboarded`
+  (`src/worker/middleware/require-onboarded.ts`); only reading the profile, agreeing,
+  exporting and deleting work without it.
+- **New personal data means three edits in the same pull request:** the privacy page
+  (`src/client/routes/legal.tsx`), `CONSENT_VERSION` in `src/shared/legal.ts` so everyone
+  is asked to agree again, and for a new table, `USER_DATA_TABLES` in
+  `src/worker/account/user-data.ts`. A test fails if a table that references `users` is
+  missing from the export or would survive account deletion.
+- **Deletion is never quietly skipped.** A person's rows go at once. Work owed at another
+  company (today: removing the Auth0 login) is written to `account_deletions` and retried
+  every hour until it succeeds. When a new company starts holding personal data, deleting
+  it there becomes another step in `src/worker/account/deletion.ts`.
 - **An error is shown as an error.** A failed request never renders as an empty page.
 - **One error shape:** `{ "error": { "code": "...", "message": "..." } }`.
+
+## Where the service is offered
+
+Canada, except Quebec. The list is in `apps/app/src/shared/regions.ts`; the agreement
+screen and the server both read it. Someone who picks a place that is not served is told
+so, nothing about them is saved, and they can delete their account on the spot.
+
+The Terms of Use and Privacy Policy pages are drafts that describe what the app does
+today. They must be reviewed by a lawyer before launch.
 
 ## First-time setup of the hosted services
 
@@ -110,6 +134,16 @@ Create a **Regular Web Application** and set:
 | Allowed Callback URLs   | `https://APP_ADDRESS/auth/callback`           | `http://localhost:5173/auth/callback` |
 | Allowed Logout URLs     | `https://APP_ADDRESS`                         | `http://localhost:5173`               |
 | Back-Channel Logout URI | `https://APP_ADDRESS/auth/backchannel-logout` | leave empty                           |
+
+Account deletion also removes the person's Auth0 login, so the same application needs
+permission to do that: enable the **Client Credentials** grant on it, then authorise it
+for the **Auth0 Management API** with the single permission `delete:users`. Without this,
+deletions still remove everything from our database but stay listed in
+`account_deletions` with the error `auth0_token_403`, and the logs report
+`account.deletion_unfinished` every hour until it is fixed.
+
+`AUTH0_DOMAIN` must be the tenant's own domain (`something.ca.auth0.com`), not a custom
+login domain.
 
 ### 4. GitHub
 

@@ -3,6 +3,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 export const AUTH0_DOMAIN = "auth.test";
 export const CLIENT_ID = "test-client-id";
+export const CLIENT_SECRET = "test-client-secret";
 const ISSUER = `https://${AUTH0_DOMAIN}/`;
 
 export interface FakeIdentity {
@@ -32,6 +33,10 @@ export async function createFakeAuth0() {
   const codes = new Map<string, PendingCode>();
   const requests: string[] = [];
   const network = { down: false };
+  // Whether the app has been granted permission to delete users, as set in the Auth0 dashboard.
+  const management = { authorised: true };
+  const managementTokens = new Set<string>();
+  const deletedUsers: string[] = [];
 
   const sign = (claims: Record<string, unknown>) =>
     new SignJWT(claims)
@@ -75,7 +80,23 @@ export async function createFakeAuth0() {
     if (url.pathname === "/.well-known/jwks.json") return json({ keys: [jwk] });
 
     if (url.pathname === "/oauth/token" && request.method === "POST") {
-      const form = new URLSearchParams(await request.text());
+      const raw = await request.text();
+      const form = request.headers.get("content-type")?.includes("json")
+        ? new URLSearchParams(JSON.parse(raw) as Record<string, string>)
+        : new URLSearchParams(raw);
+
+      if (form.get("grant_type") === "client_credentials") {
+        const known =
+          form.get("client_id") === CLIENT_ID && form.get("client_secret") === CLIENT_SECRET;
+        if (!known) return json({ error: "access_denied" }, 401);
+        if (!management.authorised || form.get("audience") !== `${ISSUER}api/v2/`) {
+          return json({ error: "access_denied" }, 403);
+        }
+        const token = `mgmt-${randomUUID()}`;
+        managementTokens.add(token);
+        return json({ access_token: token, token_type: "Bearer", expires_in: 86400 });
+      }
+
       const code = form.get("code") ?? "";
       const pending = codes.get(code);
       codes.delete(code);
@@ -97,6 +118,13 @@ export async function createFakeAuth0() {
       });
     }
 
+    if (url.pathname.startsWith("/api/v2/users/") && request.method === "DELETE") {
+      const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+      if (!managementTokens.has(token)) return json({ error: "Unauthorized" }, 401);
+      deletedUsers.push(decodeURIComponent(url.pathname.slice("/api/v2/users/".length)));
+      return new Response(null, { status: 204 });
+    }
+
     return json({ error: "not_found" }, 404);
   };
 
@@ -105,6 +133,9 @@ export async function createFakeAuth0() {
     requests,
     /** Set `down` to true to make every call to Auth0 fail, as in an outage. */
     network,
+    management,
+    /** The Auth0 user ids the app has asked Auth0 to delete. */
+    deletedUsers,
     /**
      * Plays the part of the Auth0 login page: given the URL the app redirected the
      * browser to, "signs in" as `identity` and returns the query string Auth0 would

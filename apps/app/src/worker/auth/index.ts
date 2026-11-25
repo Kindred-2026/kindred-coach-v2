@@ -5,7 +5,7 @@ import type { AppEnv, Bindings } from "../env.ts";
 import { errorResponse } from "../errors.ts";
 import { describeError, log } from "../log.ts";
 import { cookieHandler, cookieNames } from "./cookies.ts";
-import { PostgresSessionStore } from "./session-store.ts";
+import { AccountClosingError, PostgresSessionStore } from "./session-store.ts";
 
 type Ctx = Context<AppEnv>;
 
@@ -43,6 +43,14 @@ export function safeReturnPath(value: unknown): string {
   if (url.origin !== PLACEHOLDER_ORIGIN) return "/";
   if (url.pathname === "/auth" || url.pathname.startsWith("/auth/")) return "/";
   return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The SDK may wrap what the session store throws, so look one level down as well. */
+function isAccountClosing(err: unknown): boolean {
+  return (
+    err instanceof AccountClosingError ||
+    (err instanceof Error && err.cause instanceof AccountClosingError)
+  );
 }
 
 export function createAuth(options: AuthOptions = {}) {
@@ -93,6 +101,22 @@ export function createAuth(options: AuthOptions = {}) {
     await next();
   });
 
+  /**
+   * Ends this browser's session and returns the address to send it to next: Auth0's
+   * logout page, so the session there ends too, or the home page if Auth0 is down.
+   */
+  async function signOut(c: Ctx): Promise<string> {
+    const { client, store, sessionCookie } = getRuntime(c.env);
+    try {
+      return (await client.logout({ returnTo: c.env.APP_BASE_URL }, c)).href;
+    } catch (err) {
+      // Auth0 could not be reached. Signing out of this app must still work.
+      log.warn("auth.logout_degraded", { requestId: c.var.requestId, ...describeError(err) });
+      await store.delete(sessionCookie, c);
+      return `${c.env.APP_BASE_URL}/`;
+    }
+  }
+
   const routes = new Hono<AppEnv>()
     .get("/login", async (c) => {
       const { client } = getRuntime(c.env);
@@ -112,24 +136,14 @@ export function createAuth(options: AuthOptions = {}) {
         );
         return c.redirect(safeReturnPath(appState?.returnTo));
       } catch (err) {
+        if (isAccountClosing(err)) return c.redirect("/?signin=closing");
         // Typical causes: the person cancelled, or reopened an old sign-in tab.
         log.warn("auth.callback_failed", { requestId: c.var.requestId, ...describeError(err) });
         return c.redirect("/?signin=failed");
       }
     })
-    .post("/logout", async (c) => {
-      const { client, store, sessionCookie } = getRuntime(c.env);
-      try {
-        const url = await client.logout({ returnTo: c.env.APP_BASE_URL }, c);
-        // The browser follows this itself, which also ends the session at Auth0.
-        return c.json({ redirectTo: url.href });
-      } catch (err) {
-        // Auth0 could not be reached. Signing out of this app must still work.
-        log.warn("auth.logout_degraded", { requestId: c.var.requestId, ...describeError(err) });
-        await store.delete(sessionCookie, c);
-        return c.json({ redirectTo: `${c.env.APP_BASE_URL}/` });
-      }
-    })
+    // The browser follows `redirectTo` itself, which also ends the session at Auth0.
+    .post("/logout", async (c) => c.json({ redirectTo: await signOut(c) }))
     .post("/backchannel-logout", async (c) => {
       const { client } = getRuntime(c.env);
       const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
@@ -149,5 +163,5 @@ export function createAuth(options: AuthOptions = {}) {
       return c.body(null, 204);
     });
 
-  return { routes, requireUser };
+  return { routes, requireUser, signOut };
 }

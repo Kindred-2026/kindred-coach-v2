@@ -5,14 +5,30 @@ import type { AppEnv } from "./env.ts";
 import { describeError, log } from "./log.ts";
 
 /**
+ * Opens one connection and returns it with the function that closes it.
+ *
  * A connection that drops while nothing is waiting on it reports the failure as an
  * "error" event. With no listener that event is thrown as an uncaught exception.
  * The next query on the connection fails in the normal way, so logging is enough.
+ * Closing the connection ourselves also raises the event; that one is expected.
  */
-function connect(connectionString: string): pg.Client {
+async function open(connectionString: string): Promise<{ db: Db; close: () => Promise<void> }> {
   const client = new pg.Client({ connectionString });
-  client.on("error", (err) => log.warn("db.connection_error", describeError(err)));
-  return client;
+  let closing = false;
+  client.on("error", (err) => {
+    if (!closing) log.warn("db.connection_error", describeError(err));
+  });
+  const close = async () => {
+    closing = true;
+    await client.end().catch(() => undefined);
+  };
+  try {
+    await client.connect();
+  } catch (err) {
+    await close();
+    throw err;
+  }
+  return { db: createDb(client), close };
 }
 
 /**
@@ -20,32 +36,28 @@ function connect(connectionString: string): pg.Client {
  * the response is done. Hyperdrive keeps the real connections pooled, so this is cheap.
  */
 export const dbMiddleware = createMiddleware<AppEnv>(async (c, next) => {
-  let client: pg.Client | undefined;
-  let db: Promise<Db> | undefined;
+  let connection: ReturnType<typeof open> | undefined;
 
-  c.set("db", () => {
-    db ??= (async () => {
-      client = connect(c.env.HYPERDRIVE.connectionString);
-      await client.connect();
-      return createDb(client);
-    })();
-    return db;
+  c.set("db", async () => {
+    connection ??= open(c.env.HYPERDRIVE.connectionString);
+    return (await connection).db;
   });
 
   try {
     await next();
   } finally {
-    if (client) await client.end().catch(() => undefined);
+    // If opening failed there is nothing to close; the request has already seen that error.
+    const opened = await connection?.catch(() => undefined);
+    await opened?.close();
   }
 });
 
 /** For work outside a request, such as scheduled jobs. */
 export async function withDb<T>(connectionString: string, fn: (db: Db) => Promise<T>): Promise<T> {
-  const client = connect(connectionString);
-  await client.connect();
+  const { db, close } = await open(connectionString);
   try {
-    return await fn(createDb(client));
+    return await fn(db);
   } finally {
-    await client.end().catch(() => undefined);
+    await close();
   }
 }

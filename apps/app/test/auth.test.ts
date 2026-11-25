@@ -92,9 +92,11 @@ describe("sign-in", () => {
       emailVerified: true,
       displayName: null,
       timezone: null,
+      region: null,
+      onboarded: false,
     });
     expect(Object.keys(user).sort()).toEqual(
-      ["displayName", "email", "emailVerified", "id", "timezone"].sort(),
+      ["displayName", "email", "emailVerified", "id", "onboarded", "region", "timezone"].sort(),
     );
   });
 
@@ -421,6 +423,7 @@ describe("profile updates", () => {
   it("saves the time zone and display name", async () => {
     const browser = h.browser();
     await h.signIn(browser, ALEX);
+    await h.agree(browser);
     const res = await browser.send("PATCH", "/api/me", {
       timezone: "America/Edmonton",
       displayName: "  Alex  ",
@@ -434,6 +437,7 @@ describe("profile updates", () => {
   it("rejects invalid input with the standard error shape", async () => {
     const browser = h.browser();
     await h.signIn(browser, ALEX);
+    await h.agree(browser);
     for (const body of [{ timezone: "Mars/Olympus" }, { displayName: "" }, {}, { timezone: 5 }]) {
       const res = await browser.send("PATCH", "/api/me", body);
       expect(res.status).toBe(400);
@@ -444,6 +448,7 @@ describe("profile updates", () => {
   it("is blocked when the request comes from another website or carries no origin", async () => {
     const browser = h.browser();
     await h.signIn(browser, ALEX);
+    await h.agree(browser);
     const body = JSON.stringify({ displayName: "Hacked" });
     const attempts: Record<string, string>[] = [
       { "content-type": "application/json" },
@@ -465,6 +470,8 @@ describe("profile updates", () => {
     const sam = h.browser();
     await h.signIn(alex, ALEX);
     await h.signIn(sam, SAM);
+    await h.agree(alex);
+    await h.agree(sam);
     const [alexRow] = await h.db.select().from(users).where(eq(users.auth0Sub, ALEX.sub));
     // Extra fields that try to name another user are ignored.
     await sam.send("PATCH", "/api/me", {
@@ -475,6 +482,18 @@ describe("profile updates", () => {
     const rows = await h.db.select().from(users);
     expect(rows.find((r) => r.auth0Sub === ALEX.sub)?.displayName).toBeNull();
     expect(rows.find((r) => r.auth0Sub === SAM.sub)?.displayName).toBe("Sam");
+  });
+
+  it("is refused until the person has agreed to the terms, and saves nothing", async () => {
+    const browser = h.browser();
+    await h.signIn(browser, ALEX);
+    const res = await browser.send("PATCH", "/api/me", { displayName: "Alex" });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      "agreement_required",
+    );
+    const [row] = await h.db.select().from(users);
+    expect(row?.displayName).toBeNull();
   });
 
   it("requires a session", async () => {

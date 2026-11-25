@@ -1,6 +1,6 @@
 import { AbstractStateStore, type LogoutTokenClaims, type StateData } from "@auth0/auth0-server-js";
-import { sessions, type User, users } from "@kindred/db";
-import { and, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
+import { accountDeletions, sessions, type User, users } from "@kindred/db";
+import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppEnv } from "../env.ts";
 import { cookieHandler } from "./cookies.ts";
@@ -13,6 +13,14 @@ export const SESSION_ABSOLUTE_SECONDS = 30 * 24 * 60 * 60;
 export const SESSION_IDLE_SECONDS = 7 * 24 * 60 * 60;
 /** `last_seen_at` is refreshed at most this often, to keep reads from becoming writes. */
 const TOUCH_AFTER_SECONDS = 5 * 60;
+
+/** Thrown when someone signs in while their earlier account is still being deleted. */
+export class AccountClosingError extends Error {
+  constructor() {
+    super("Account deletion in progress");
+    this.name = "AccountClosingError";
+  }
+}
 
 function newSessionId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -66,6 +74,14 @@ export class PostgresSessionStore extends AbstractStateStore<Ctx> {
     await db.transaction(async (tx) => {
       // A fresh id on every sign-in: a session id known before login is never reused after it.
       if (previousId) await tx.delete(sessions).where(eq(sessions.id, previousId));
+      // Signing in now would create a fresh account that the unfinished deletion
+      // would then lock out of Auth0. Make them wait until it has finished.
+      const [closing] = await tx
+        .select({ id: accountDeletions.id })
+        .from(accountDeletions)
+        .where(and(eq(accountDeletions.auth0Sub, sub), isNull(accountDeletions.completedAt)))
+        .limit(1);
+      if (closing) throw new AccountClosingError();
       const [user] = await tx
         .insert(users)
         .values({ auth0Sub: sub, email, emailVerified })

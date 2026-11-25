@@ -1,11 +1,13 @@
-import { createDb, sessions, users } from "@kindred/db";
+import { accountDeletions, createDb, users } from "@kindred/db";
 import pg from "pg";
 import { inject } from "vitest";
+import { CONSENT_VERSION } from "../src/shared/legal.ts";
 import { createApp } from "../src/worker/app.ts";
 import type { Bindings } from "../src/worker/env.ts";
 import {
   AUTH0_DOMAIN,
   CLIENT_ID,
+  CLIENT_SECRET,
   createFakeAuth0,
   type FakeAuth0,
   type FakeIdentity,
@@ -66,7 +68,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     APP_BASE_URL: APP_ORIGIN,
     AUTH0_DOMAIN: options.auth0Domain ?? AUTH0_DOMAIN,
     AUTH0_CLIENT_ID: CLIENT_ID,
-    AUTH0_CLIENT_SECRET: "test-client-secret",
+    AUTH0_CLIENT_SECRET: CLIENT_SECRET,
     SESSION_SECRET: "test-session-secret-0123456789-abcdefghij",
   };
 
@@ -89,9 +91,22 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
       const callback = await browser.request(`/auth/callback?${query}`);
       return { start, authorizeUrl, callback, sid };
     },
+    /** Confirms age and agrees to the current terms, as the welcome screen does. */
+    agree(browser: Browser, region = "AB") {
+      return browser.send("POST", "/api/consent", {
+        region,
+        version: CONSENT_VERSION,
+        adult: true,
+        terms: true,
+        healthInformation: true,
+      });
+    },
     async reset() {
-      await db.delete(sessions);
       await db.delete(users);
+      await db.delete(accountDeletions);
+      auth0.network.down = false;
+      auth0.management.authorised = true;
+      auth0.deletedUsers.length = 0;
     },
     async close() {
       await pool.end();
