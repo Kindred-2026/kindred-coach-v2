@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kindred-coach",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Run the Worker in the same AWS region as the database (Montreal).
+  "placement": { "mode": "targeted", "region": "aws:ca-central-1" },
+
+  "assets": {
+    // Unknown paths get index.html so the web app can route them.
+    "not_found_handling": "single-page-application",
+    // Only these paths reach the Worker code. Everything else is a static file.
+    "run_worker_first": ["/api/*", "/auth/*"]
+  },
+
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // Replace with the id printed when the Hyperdrive config is created (see README).
+      "id": "00000000000000000000000000000000",
+      // Used by `pnpm dev`. Matches compose.yaml; not a secret.
+      "localConnectionString": "postgres://kindred:kindred@localhost:5432/kindred"
+    }
+  ],
+
+  "vars": {
+    // Replace both with the real values (see README).
+    "APP_BASE_URL": "https://app.example.com",
+    "AUTH0_DOMAIN": "example.ca.auth0.com",
+    "AUTH0_CLIENT_ID": "replace-me"
+  },
+
+  // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
+  "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET"] },
+
+  // Hourly housekeeping (expired sessions).
+  "triggers": { "crons": ["17 * * * *"] },
+
+  // Logs hold ids and codes only; see src/worker/log.ts.
+  "observability": { "enabled": true },
+  "upload_source_maps": true
+}

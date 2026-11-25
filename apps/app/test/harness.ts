@@ -1,0 +1,102 @@
+import { createDb, sessions, users } from "@kindred/db";
+import pg from "pg";
+import { inject } from "vitest";
+import { createApp } from "../src/worker/app.ts";
+import type { Bindings } from "../src/worker/env.ts";
+import {
+  AUTH0_DOMAIN,
+  CLIENT_ID,
+  createFakeAuth0,
+  type FakeAuth0,
+  type FakeIdentity,
+} from "./fake-auth0.ts";
+
+export const APP_ORIGIN = "https://app.test";
+
+/** A tiny browser: remembers cookies between requests and sends them back. */
+export class Browser {
+  readonly cookies = new Map<string, string>();
+  /** The raw Set-Cookie headers from the most recent response. */
+  lastSetCookies: string[] = [];
+
+  constructor(
+    private readonly app: ReturnType<typeof createApp>,
+    private readonly env: Bindings,
+  ) {}
+
+  async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (this.cookies.size > 0) {
+      headers.set("cookie", [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "));
+    }
+    const res = await this.app.request(`${APP_ORIGIN}${path}`, { ...init, headers }, this.env);
+    this.lastSetCookies = res.headers.getSetCookie();
+    for (const line of this.lastSetCookies) {
+      const [pair = "", ...attributes] = line.split(";").map((part) => part.trim());
+      const separator = pair.indexOf("=");
+      const name = pair.slice(0, separator);
+      const value = pair.slice(separator + 1);
+      const expired = attributes.some((a) => a.toLowerCase() === "max-age=0");
+      if (expired || value === "") this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    return res;
+  }
+
+  /** A state-changing request as the app's own pages would send it. */
+  send(method: string, path: string, body?: unknown): Promise<Response> {
+    return this.request(path, {
+      method,
+      headers: {
+        origin: APP_ORIGIN,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  }
+}
+
+export async function createHarness(options: { auth0Domain?: string } = {}) {
+  const databaseUrl = inject("databaseUrl");
+  const auth0: FakeAuth0 = await createFakeAuth0();
+  const app = createApp({ fetch: auth0.fetch });
+  const env: Bindings = {
+    HYPERDRIVE: { connectionString: databaseUrl },
+    APP_BASE_URL: APP_ORIGIN,
+    AUTH0_DOMAIN: options.auth0Domain ?? AUTH0_DOMAIN,
+    AUTH0_CLIENT_ID: CLIENT_ID,
+    AUTH0_CLIENT_SECRET: "test-client-secret",
+    SESSION_SECRET: "test-session-secret-0123456789-abcdefghij",
+  };
+
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
+  const db = createDb(pool);
+
+  return {
+    app,
+    env,
+    auth0,
+    db,
+    browser: () => new Browser(app, env),
+    /** Walks a browser through the complete sign-in round trip. */
+    async signIn(browser: Browser, identity: FakeIdentity, returnTo?: string) {
+      const start = await browser.request(
+        `/auth/login${returnTo === undefined ? "" : `?return_to=${encodeURIComponent(returnTo)}`}`,
+      );
+      const authorizeUrl = start.headers.get("location") ?? "";
+      const { query, sid } = auth0.approve(authorizeUrl, identity);
+      const callback = await browser.request(`/auth/callback?${query}`);
+      return { start, authorizeUrl, callback, sid };
+    },
+    async reset() {
+      await db.delete(sessions);
+      await db.delete(users);
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+}
+
+export type Harness = Awaited<ReturnType<typeof createHarness>>;
