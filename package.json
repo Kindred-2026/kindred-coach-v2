@@ -1,0 +1,26 @@
+{
+  "name": "kindred-coach",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @kindred/app dev",
+    "build": "pnpm --filter @kindred/app build",
+    "check": "biome check .",
+    "fix": "biome check --write .",
+    "typecheck": "tsc --noEmit && pnpm -r typecheck",
+    "test": "vitest run",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:generate": "pnpm --filter @kindred/db generate",
+    "db:migrate": "pnpm --filter @kindred/db migrate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,56 @@
+name: Mirror to GitLab
+
+# GitHub is the source of truth. GitLab receives an exact copy of every branch and
+# tag and should be treated as read-only: anything pushed there directly is overwritten.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    # Off until the GitLab project exists: set the repository variable GITLAB_MIRROR_URL.
+    # Skipped for Dependabot, whose runs are not given the SSH key; its branches are
+    # copied by the next ordinary push, because every run pushes every branch.
+    if: vars.GITLAB_MIRROR_URL != '' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push all branches and tags
+        env:
+          GITLAB_MIRROR_URL: ${{ vars.GITLAB_MIRROR_URL }}
+          GITLAB_KNOWN_HOSTS: ${{ vars.GITLAB_KNOWN_HOSTS }}
+          GITLAB_MIRROR_SSH_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GITLAB_KNOWN_HOSTS" ] || [ -z "$GITLAB_MIRROR_SSH_KEY" ]; then
+            echo "::error::Set the GITLAB_KNOWN_HOSTS variable and the GITLAB_MIRROR_SSH_KEY secret (see README)."
+            exit 1
+          fi
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$GITLAB_MIRROR_SSH_KEY" > "$HOME/.ssh/gitlab_mirror"
+          chmod 600 "$HOME/.ssh/gitlab_mirror"
+          printf '%s\n' "$GITLAB_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/gitlab_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+
+          # origin/HEAD is a pointer, not a branch; it must not be copied.
+          git remote set-head origin --delete || true
+          # Explicit branch and tag lists only: no pull-request refs, and branches
+          # deleted on GitHub are deleted on GitLab too.
+          git push --prune "$GITLAB_MIRROR_URL" \
+            '+refs/remotes/origin/*:refs/heads/*' \
+            '+refs/tags/*:refs/tags/*'

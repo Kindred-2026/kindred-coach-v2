@@ -1,0 +1,222 @@
+import { Link } from "react-router";
+import { CONSENT_VERSION, PRIVACY_CONTACT_EMAIL } from "../../shared/legal.ts";
+
+/*
+ * DRAFT TEXT. Both pages describe what this app does today and must be reviewed by a
+ * lawyer before launch.
+ *
+ * Keep them true. A change that collects a new kind of information, sends it to a new
+ * company, or uses it for a new purpose must update these pages in the same pull
+ * request and change CONSENT_VERSION, so that everyone is asked to agree again.
+ */
+
+export function Privacy() {
+  return (
+    <LegalPage title="Privacy Policy">
+      <Section title="Who is responsible">
+        <p>
+          Kindred Coach is run by Kindred Asterling AI, a sole proprietorship based in Edmonton,
+          Alberta, Canada. For any question or request about your information, write to{" "}
+          <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="underline">
+            {PRIVACY_CONTACT_EMAIL}
+          </a>
+          . We answer within 30 days.
+        </p>
+      </Section>
+
+      <Section title="What we collect">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            From sign-in: an account identifier, your email address, and whether it has been
+            verified.
+          </li>
+          <li>
+            From you: the province or territory you live in, your confirmation that you are 18 or
+            older, a display name if you set one, and your time zone.
+          </li>
+          <li>A record of which version of these terms you agreed to, and when.</li>
+          <li>When each of your devices signed in and was last active.</li>
+          <li>
+            Technical logs: the time, the page address, error codes and an internal account number.
+            Never anything you write.
+          </li>
+        </ul>
+        <p>
+          As features are added, this page will say what each one collects, and you will be asked to
+          agree again before it applies to you.
+        </p>
+      </Section>
+
+      <Section title="Why we collect it">
+        <p>
+          To run your account, to show times correctly, to keep the service secure, and to confirm
+          we are allowed to offer it to you. It is never sold and never used for advertising.
+        </p>
+      </Section>
+
+      <Section title="Who else handles it, and where">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            <strong>Auth0</strong> (Okta, Inc., United States) runs sign-in. Your login is stored in
+            its Canadian region.
+          </li>
+          <li>
+            <strong>PlanetScale</strong> (PlanetScale, Inc., United States) hosts the database, in
+            Montreal, Canada.
+          </li>
+          <li>
+            <strong>Cloudflare</strong> (Cloudflare, Inc., United States) delivers the app and runs
+            its server code. Requests pass through its network, and its technical logs are kept
+            outside Canada.
+          </li>
+        </ul>
+        <p>
+          Because these companies are based in the United States, and because some handling happens
+          outside Canada, your information may be accessed by courts, law enforcement and national
+          security authorities of those countries under their laws, as well as by Canadian
+          authorities under Canadian law.
+        </p>
+      </Section>
+
+      <Section title="How long we keep it">
+        <p>
+          While your account is open. Sign-in sessions end after 30 days, or after 7 days without
+          use, and are then deleted. When you delete your account, everything in it is removed from
+          our database straight away and your login is removed from Auth0. We keep a record that a
+          deletion happened, with no personal details in it. Copies in database backups disappear as
+          those backups expire.
+        </p>
+      </Section>
+
+      <Section title="Your choices">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            <strong>See it:</strong> download everything we hold from your Account page.
+          </li>
+          <li>
+            <strong>Correct it:</strong> write to us and we will fix anything that is wrong.
+          </li>
+          <li>
+            <strong>Delete it:</strong> delete your account from your Account page at any time.
+          </li>
+          <li>
+            <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed
+            to you until you agree again; what you saved stays until you delete it.
+          </li>
+        </ul>
+      </Section>
+
+      <Section title="Who can use Kindred Coach">
+        <p>
+          Adults aged 18 or older who live in Canada, outside Quebec. We do not knowingly collect
+          information from anyone under 18.
+        </p>
+      </Section>
+
+      <Section title="Complaints">
+        <p>
+          Please write to us first. You may also complain to the Office of the Information and
+          Privacy Commissioner of Alberta or the Office of the Privacy Commissioner of Canada.
+        </p>
+      </Section>
+
+      <Section title="Changes">
+        <p>
+          If we change what we collect, why, or who handles it, we will update this page and ask you
+          to agree again before the change applies to you.
+        </p>
+      </Section>
+    </LegalPage>
+  );
+}
+
+export function Terms() {
+  return (
+    <LegalPage title="Terms of Use">
+      <Section title="What Kindred Coach is">
+        <p>
+          Kindred Coach is a wellbeing tool. It is not medical care. It does not diagnose, assess or
+          treat any condition, and it does not replace a doctor, pharmacist or other professional.
+          Do not use it to make decisions about medication.
+        </p>
+      </Section>
+
+      <Section title="In an emergency">
+        <p>
+          Kindred Coach is not for emergencies and nobody monitors it. If you or someone else is in
+          danger, call 911. If you are thinking about suicide, call or text 9-8-8, the Suicide
+          Crisis Helpline, at any time.
+        </p>
+      </Section>
+
+      <Section title="Who can use it">
+        <p>You must be 18 or older and live in Canada, outside Quebec.</p>
+      </Section>
+
+      <Section title="Your account">
+        <p>
+          Your account is for you alone. Keep your sign-in details to yourself. You can delete your
+          account at any time from your Account page.
+        </p>
+      </Section>
+
+      <Section title="Using it fairly">
+        <p>
+          Do not use Kindred Coach to break the law, to harm anyone, or to interfere with the
+          service or with other people's accounts. We may suspend an account that does.
+        </p>
+      </Section>
+
+      <Section title="Your information">
+        <p>
+          How we handle your information is set out in the{" "}
+          <Link to="/privacy" className="underline">
+            Privacy Policy
+          </Link>
+          .
+        </p>
+      </Section>
+
+      <Section title="Prices">
+        <p>
+          Nothing is charged at present. Prices, trial and cancellation terms will be added here,
+          and you will be asked to agree to them, before any paid plan is offered.
+        </p>
+      </Section>
+
+      <Section title="The law that applies">
+        <p>These terms are governed by the laws of Alberta and of Canada.</p>
+      </Section>
+    </LegalPage>
+  );
+}
+
+function LegalPage({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <main className="mx-auto max-w-2xl px-4 py-10">
+      <Link to="/" className="flex items-center gap-2 font-semibold">
+        <img src="/icon.svg" alt="" className="size-7" />
+        Kindred Coach
+      </Link>
+      <h1 className="mt-8 text-3xl font-semibold">{title}</h1>
+      <p className="mt-1 text-sm text-stone-500">Version {CONSENT_VERSION}</p>
+      <p
+        role="note"
+        className="mt-4 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+      >
+        Draft. This text is under legal review and will change before Kindred Coach opens to the
+        public.
+      </p>
+      <div className="mt-8 space-y-8">{children}</div>
+    </main>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <div className="mt-2 space-y-3 text-stone-700 dark:text-stone-300">{children}</div>
+    </section>
+  );
+}

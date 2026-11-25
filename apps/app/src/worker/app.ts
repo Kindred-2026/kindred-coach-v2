@@ -1,0 +1,66 @@
+import { sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
+import { type AuthOptions, createAuth } from "./auth/index.ts";
+import { dbMiddleware } from "./db.ts";
+import type { AppEnv } from "./env.ts";
+import { errorResponse } from "./errors.ts";
+import { describeError, log } from "./log.ts";
+import { requestContext } from "./middleware/request-context.ts";
+import { sameOriginOnly } from "./middleware/same-origin.ts";
+import { accountRoutes } from "./routes/account.ts";
+import { consentRoutes } from "./routes/consent.ts";
+import { meRoutes } from "./routes/me.ts";
+
+export type AppOptions = AuthOptions;
+
+/**
+ * The whole server side of the app. Cloudflare sends it only /api/* and /auth/*
+ * (see `run_worker_first` in wrangler.jsonc); every other path is the web app's files.
+ */
+export function createApp(options: AppOptions = {}) {
+  const auth = createAuth(options);
+
+  const api = new Hono<AppEnv>()
+    .get("/health", (c) => c.json({ ok: true }))
+    // Also proves the database answers. The deploy pipeline calls this after each release.
+    .get("/health/db", async (c) => {
+      const db = await c.var.db();
+      await db.execute(sql`select 1`);
+      return c.json({ ok: true });
+    })
+    .route("/me", meRoutes(auth.requireUser))
+    .route("/consent", consentRoutes(auth.requireUser))
+    .route(
+      "/account",
+      accountRoutes({
+        requireUser: auth.requireUser,
+        signOut: auth.signOut,
+        fetch: options.fetch ?? fetch,
+      }),
+    );
+
+  const app = new Hono<AppEnv>()
+    .use(requestContext)
+    .use(secureHeaders())
+    .use(sameOriginOnly(["/auth/backchannel-logout"]))
+    .use(dbMiddleware)
+    .route("/auth", auth.routes)
+    .route("/api", api);
+
+  app.notFound((c) => errorResponse(c, 404, "not_found", "Not found."));
+
+  app.onError((err, c) => {
+    log.error("request.failed", {
+      requestId: c.var.requestId,
+      method: c.req.method,
+      path: c.req.path,
+      ...describeError(err),
+    });
+    return errorResponse(c, 500, "internal_error", "Something went wrong on our side.");
+  });
+
+  return app;
+}
+
+export type AppType = ReturnType<typeof createApp>;
