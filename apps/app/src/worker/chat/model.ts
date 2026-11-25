@@ -30,6 +30,9 @@ export type ModelMessage = Anthropic.Beta.BetaMessageParam;
 export function createModelClient(apiKey: string, fetchImpl: typeof fetch): ModelClient {
   return new Anthropic({
     apiKey,
+    // The client library would otherwise write to the logs itself, and what it writes
+    // can include parts of a conversation.
+    logLevel: "off",
     // Wrapped so the function is never called with the client as `this`.
     fetch: (input, init) => fetchImpl(input, init),
   });

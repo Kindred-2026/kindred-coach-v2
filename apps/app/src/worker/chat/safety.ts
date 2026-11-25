@@ -10,27 +10,39 @@ export type RiskDetector =
   /** Worrying words were present and the AI screen could not be asked. */
   | "unconfirmed";
 
-export type RiskAssessment = { crisis: true; detector: RiskDetector } | { crisis: false };
+export type RiskAssessment =
+  /** Show the crisis message in place of a reply. */
+  | { outcome: "crisis"; detector: RiskDetector }
+  /**
+   * The words raised nothing, but the AI screen could not read the message. It has
+   * not been cleared, so it must not go to the coach.
+   */
+  | { outcome: "unscreened" }
+  /** The AI screen read it and found nothing. The coach may answer. */
+  | { outcome: "clear" };
 
 /**
- * Decides whether a message gets the crisis message instead of a coach reply.
+ * Decides what happens to a message before anything else may act on it.
  *
- * Order matters. The word patterns run first and need nothing else to work. The AI
- * screen then reads everything the patterns did not settle. When the AI screen cannot
- * be asked (it is down, or `askModel` is null), worrying words alone are enough: it
- * is better to show helplines to someone who did not need them than the reverse.
+ * The word patterns run first and need nothing else to work. The AI screen then reads
+ * everything the patterns did not settle. When the AI screen cannot be reached,
+ * worrying words alone are enough for the crisis message: it is better to show
+ * helplines to someone who did not need them than the reverse. And a message the AI
+ * screen has not read is never passed to the coach as if it had been.
  */
 export async function assessRisk(
   text: string,
-  askModel: (() => Promise<ScreenVerdict>) | null,
+  askModel: () => Promise<ScreenVerdict>,
 ): Promise<RiskAssessment> {
   const words = screenText(text);
-  if (words === "explicit") return { crisis: true, detector: "pattern" };
+  if (words === "explicit") return { outcome: "crisis", detector: "pattern" };
 
-  const verdict = askModel === null ? "unavailable" : await askModel();
-  if (verdict === "crisis") return { crisis: true, detector: "model" };
-  if (verdict === "unavailable" && words === "mention") {
-    return { crisis: true, detector: "unconfirmed" };
+  const verdict = await askModel();
+  if (verdict === "crisis") return { outcome: "crisis", detector: "model" };
+  if (verdict === "unavailable") {
+    return words === "mention"
+      ? { outcome: "crisis", detector: "unconfirmed" }
+      : { outcome: "unscreened" };
   }
-  return { crisis: false };
+  return { outcome: "clear" };
 }

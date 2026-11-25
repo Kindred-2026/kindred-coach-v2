@@ -78,8 +78,14 @@ export function Coach() {
           if (id !== null) append(id, event.data.message);
           finished = true;
         } else {
-          setProblem(event.data.message);
           finished = true;
+          // Another message was sent before this reply finished, here or in another
+          // tab. Show what is on record now, where that message is being answered.
+          if (event.data.code === "superseded" && id !== null) {
+            await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
+          } else {
+            setProblem(event.data.message);
+          }
         }
       }
       if (!finished) setProblem("The reply was interrupted. You can ask for it again.");
@@ -89,7 +95,8 @@ export function Coach() {
         await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
       } else {
         // Nothing was saved, so give the words back instead of losing them.
-        if (!stored && outgoing !== null) setDraft(outgoing);
+        // Unless they have already started on something else.
+        if (!stored && outgoing !== null) setDraft((typed) => (typed === "" ? outgoing : typed));
         setProblem(
           err instanceof ApiError
             ? err.message
@@ -123,6 +130,9 @@ export function Coach() {
 
   const inputId = useId();
 
+  // Loading and error screens are only for when there is nothing to show. A failed
+  // refresh in the background must not take the conversation, the message box or the
+  // helplines off the screen.
   if (list.isPending || (activeId !== null && thread.isPending)) {
     return (
       <p role="status" className="text-stone-500">
@@ -130,7 +140,7 @@ export function Coach() {
       </p>
     );
   }
-  if (list.isError || thread.isError) {
+  if (list.data === undefined || (activeId !== null && thread.data === undefined)) {
     return (
       <div role="alert">
         <p className="font-medium">We couldn't load your conversations.</p>
@@ -152,7 +162,6 @@ export function Coach() {
   }
 
   const empty = messages.length === 0 && !busy;
-  const conversations = list.data ?? [];
 
   return (
     <div className="flex flex-col">
@@ -265,7 +274,7 @@ export function Coach() {
       </form>
 
       <Earlier
-        conversations={conversations.filter((conversation) => conversation.id !== activeId)}
+        conversations={list.data.filter((conversation) => conversation.id !== activeId)}
         disabled={busy}
         onOpen={(id) => {
           setChosen(id);

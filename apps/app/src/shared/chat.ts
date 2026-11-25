@@ -35,3 +35,29 @@ export type ChatEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "reply"; data: { message: ChatMessage } }
   | { event: "error"; data: { code: string; message: string } };
+
+/**
+ * Reads complete events out of the text received so far and returns them with
+ * whatever is left over (the start of an event that has not fully arrived).
+ *
+ * Lines are split on "\n" alone. A message can contain other characters that some
+ * tools treat as line breaks (U+2028, U+2029); they are part of the text, not the end
+ * of a line.
+ */
+export function parseChatEvents(received: string): { events: ChatEvent[]; rest: string } {
+  const blocks = received.split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const events: ChatEvent[] = [];
+  for (const block of blocks) {
+    let event: string | undefined;
+    let data: string | undefined;
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event: ")) event = line.slice("event: ".length);
+      else if (line.startsWith("data: ")) data = line.slice("data: ".length);
+    }
+    if (event !== undefined && data !== undefined) {
+      events.push({ event, data: JSON.parse(data) } as ChatEvent);
+    }
+  }
+  return { events, rest };
+}

@@ -1,7 +1,7 @@
 import { accountDeletions, createDb, users } from "@kindred/db";
 import pg from "pg";
 import { inject } from "vitest";
-import type { ChatEvent } from "../src/shared/chat.ts";
+import { type ChatEvent, parseChatEvents } from "../src/shared/chat.ts";
 import { CONSENT_VERSION } from "../src/shared/legal.ts";
 import { createApp } from "../src/worker/app.ts";
 import type { Bindings } from "../src/worker/env.ts";
@@ -135,16 +135,10 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
 
 /** Reads a chat response to its end and returns the events in the order they were sent. */
 export async function readEvents(res: Response): Promise<ChatEvent[]> {
-  const text = await res.text();
-  return text
-    .split("\n\n")
-    .filter((block) => block.trim() !== "")
-    .map((block) => {
-      const event = /^event: (.*)$/m.exec(block)?.[1];
-      const data = /^data: (.*)$/m.exec(block)?.[1];
-      if (!event || data === undefined) throw new Error(`Malformed event: ${block}`);
-      return { event, data: JSON.parse(data) } as ChatEvent;
-    });
+  // The same parser the web app uses, so the tests read the stream as a browser would.
+  const { events, rest } = parseChatEvents(await res.text());
+  if (rest !== "") throw new Error("The event stream ended part-way through an event");
+  return events;
 }
 
 export type Harness = Awaited<ReturnType<typeof createHarness>>;

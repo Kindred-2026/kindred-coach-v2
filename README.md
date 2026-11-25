@@ -32,15 +32,21 @@ A message goes through these steps, in this order (`src/worker/routes/chat.ts`):
 
 1. **Word patterns** (`chat/screen.ts`). If the person says outright that they want to
    die or hurt themselves, the app's fixed crisis message is the reply. No model is
-   called, so this works even when Anthropic is unreachable.
-2. **AI screen** (`classifyRisk` in `chat/model.ts`). A small model reads the message
-   with the last few turns and answers "crisis" or "none". On "crisis" the fixed crisis
-   message is the reply. If the screen cannot be reached and the message contains
-   worrying words, the crisis message is shown anyway.
+   called, so this works even when Anthropic is unreachable. This list is kept short
+   and certain, because nothing second-guesses it.
+2. **AI screen** (`classifyRisk` in `chat/model.ts`). A small model reads every other
+   message with the last few turns and answers "crisis" or "none". On "crisis" the
+   fixed crisis message is the reply. If the screen cannot be reached:
+   - a message with worrying words gets the crisis message anyway;
+   - any other message is saved but **not passed to the coach**. The person is told no
+     reply is coming, with 911 and 9-8-8, and can ask for the reply later.
 3. **Limits.** Only now are the daily reply limit and the conversation length checked.
 4. **The coach model** writes the reply, which is streamed to the screen as it is
-   written and stored when complete. Its instructions (`chat/prompt.ts`) repeat the
+   written and stored when complete (if the browser goes away, for up to about 30
+   seconds more). Its instructions (`chat/prompt.ts`) repeat the
    crisis steps, for anything the first two checks miss.
+
+Asking again for a reply that never came goes through the same steps from the top.
 
 Crisis wording and helplines live in one file, `src/shared/crisis.ts`, read by the
 screen, the stored message and the model's instructions. The chat screen also shows 911
@@ -96,10 +102,12 @@ These exist because the first version broke each of them.
   Cloudflare stores logs outside Canada. `console` is banned by the linter; use
   `src/worker/log.ts`. Error messages from the database and from Anthropic can quote
   what a person typed, so they are never logged: use `describeError` or
-  `describeModelError`. The record that crisis helplines were shown carries no user,
-  conversation or request id.
+  `describeModelError`. Nothing at all is logged when the crisis message is shown:
+  Cloudflare keeps each log line with the request it came from, which would tie it to a
+  person. Count them from the `messages` table instead.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
-  (a daily limit today, a paywall later) may run before the safety check.
+  (a daily limit today, a paywall later) may run before the safety check, and no message
+  reaches the coach model until the check has passed it.
 - **Add a test phrase with every change to the crisis patterns**
   (`apps/app/test/screen.test.ts`).
 - **Anthropic is told nothing about who is writing:** no email, no account id. Only the

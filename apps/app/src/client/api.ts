@@ -1,5 +1,5 @@
 import { hc, type InferResponseType } from "hono/client";
-import type { ChatEvent, ChatMessage } from "../shared/chat.ts";
+import { type ChatEvent, type ChatMessage, parseChatEvents } from "../shared/chat.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
 import type { AppType } from "../worker/app.ts";
 
@@ -136,15 +136,9 @@ async function* chatEvents(path: string, body?: unknown): AsyncGenerator<ChatEve
   for (;;) {
     const { value, done } = await reader.read();
     if (done) return;
-    buffered += value;
-    // Events are separated by a blank line; the last piece may still be incomplete.
-    const blocks = buffered.split("\n\n");
-    buffered = blocks.pop() ?? "";
-    for (const block of blocks) {
-      const event = /^event: (.*)$/m.exec(block)?.[1];
-      const data = /^data: (.*)$/m.exec(block)?.[1];
-      if (event && data !== undefined) yield { event, data: JSON.parse(data) } as ChatEvent;
-    }
+    const { events, rest } = parseChatEvents(buffered + value);
+    buffered = rest;
+    yield* events;
   }
 }
 

@@ -1,5 +1,5 @@
 import { chatUsage, conversations, type Db, type Message, messages } from "@kindred/db";
-import { and, asc, count, desc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { type ChatMessage, DAILY_REPLY_LIMIT, type MessageRole } from "../../shared/chat.ts";
 import { CRISIS_MESSAGE } from "../../shared/crisis.ts";
 import type { CoachReply, ModelMessage } from "./model.ts";
@@ -126,14 +126,31 @@ export async function storeUserMessage(
   });
 }
 
+/** What became of an answer that was ready to be stored. */
+export type Answer =
+  /** It was stored. */
+  | { kind: "stored"; message: Message }
+  /** The message had already been answered (a second "ask again" finished first). */
+  | { kind: "existing"; message: Message }
+  /**
+   * The person has written again since. This answer never saw that newer message, so
+   * it is dropped; the answer to the newer message covers both.
+   */
+  | { kind: "superseded" };
+
+type NewAnswer =
+  | { role: "assistant"; reply: CoachReply }
+  /** The app's fixed crisis message. */
+  | { role: "crisis_support" };
+
 /**
- * Stores the coach's reply, unless the conversation has already been answered (for
- * example by a second "try again" that finished first). Returns the reply now on record.
+ * Stores an answer to the message `answering`, unless the conversation has moved on
+ * in the meantime. One conversation is answered by one request at a time.
  */
-export async function storeReply(
+export async function storeAnswer(
   db: Db,
-  input: { userId: string; conversationId: string; reply: CoachReply },
-): Promise<Message> {
+  input: { userId: string; conversationId: string; answering: string; answer: NewAnswer },
+): Promise<Answer> {
   return db.transaction(async (tx) => {
     // Holds other writers to this conversation until this one is done.
     const [conversation] = await tx
@@ -145,33 +162,39 @@ export async function storeReply(
       .for("update");
     if (!conversation) throw new Error("The conversation no longer exists");
 
-    const [last] = await tx
+    // Ids are time-ordered, so these are the messages added after the one being answered.
+    const later = await tx
       .select()
       .from(messages)
-      .where(eq(messages.conversationId, input.conversationId))
-      .orderBy(desc(messages.id))
-      .limit(1);
-    if (last && last.role !== "user") return last;
+      .where(
+        and(eq(messages.conversationId, input.conversationId), gt(messages.id, input.answering)),
+      )
+      .orderBy(asc(messages.id));
+    const answered = later.find((row) => row.role !== "user");
+    if (answered) return { kind: "existing", message: answered };
+    if (later.length > 0) return { kind: "superseded" };
 
+    const values =
+      input.answer.role === "assistant"
+        ? {
+            role: "assistant",
+            content: input.answer.reply.text,
+            model: input.answer.reply.model,
+            stopReason: input.answer.reply.stopReason,
+            inputTokens: input.answer.reply.inputTokens,
+            outputTokens: input.answer.reply.outputTokens,
+          }
+        : { role: "crisis_support", content: CRISIS_MESSAGE };
     const [stored] = await tx
       .insert(messages)
-      .values({
-        conversationId: input.conversationId,
-        userId: input.userId,
-        role: "assistant",
-        content: input.reply.text,
-        model: input.reply.model,
-        stopReason: input.reply.stopReason,
-        inputTokens: input.reply.inputTokens,
-        outputTokens: input.reply.outputTokens,
-      })
+      .values({ conversationId: input.conversationId, userId: input.userId, ...values })
       .returning();
-    if (!stored) throw new Error("Could not store the reply");
+    if (!stored) throw new Error("Could not store the answer");
     await tx
       .update(conversations)
       .set({ updatedAt: sql`now()` })
       .where(eq(conversations.id, input.conversationId));
-    return stored;
+    return { kind: "stored", message: stored };
   });
 }
 
@@ -181,15 +204,6 @@ export async function deleteConversation(db: Db, userId: string, id: string): Pr
     .where(and(eq(conversations.id, id), eq(conversations.userId, userId)))
     .returning({ id: conversations.id });
   return removed.length > 0;
-}
-
-/** How many coach replies this person has asked for today (UTC). */
-export async function repliesUsedToday(db: Db, userId: string): Promise<number> {
-  const [row] = await db
-    .select({ replies: chatUsage.replies })
-    .from(chatUsage)
-    .where(and(eq(chatUsage.userId, userId), eq(chatUsage.day, UTC_TODAY)));
-  return row?.replies ?? 0;
 }
 
 /**

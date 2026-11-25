@@ -54,7 +54,8 @@ export const USER_DATA_TABLES = {
       .where(eq(conversations.userId, userId))
       .orderBy(asc(conversations.id)),
   // Everything said in both directions. "crisis_support" marks the app's own fixed
-  // message; "assistant" marks a reply written by the AI model named beside it.
+  // message; "assistant" marks a reply written by the AI model named beside it, with
+  // why it stopped and its size in tokens (the model provider's unit of text).
   messages: (db, userId) =>
     db
       .select({
@@ -62,6 +63,9 @@ export const USER_DATA_TABLES = {
         role: messages.role,
         content: messages.content,
         model: messages.model,
+        stopReason: messages.stopReason,
+        inputTokens: messages.inputTokens,
+        outputTokens: messages.outputTokens,
         createdAt: messages.createdAt,
       })
       .from(messages)

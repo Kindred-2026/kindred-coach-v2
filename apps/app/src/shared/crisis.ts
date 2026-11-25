@@ -63,6 +63,14 @@ export const CRISIS_MESSAGE = [
   "If I've misread what you wrote, I'm sorry. Tell me more and we'll carry on.",
 ].join("\n");
 
+/**
+ * Shown when a message could not be checked for signs of danger, so the coach was not
+ * asked to answer it. The person may be waiting on a reply that is not coming, so the
+ * helplines go with it.
+ */
+export const CANNOT_REPLY_MESSAGE =
+  "Kindred can't reply right now. Your message is saved, and you can ask for a reply in a little while. If you are in immediate danger, call 911. To talk with someone now, call or text 9-8-8.";
+
 /** The same helplines as sentences, for the instructions given to the AI model. */
 export const CRISIS_LINES_FOR_MODEL = [
   "In immediate danger: call 911.",

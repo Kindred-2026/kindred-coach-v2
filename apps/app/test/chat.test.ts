@@ -6,8 +6,9 @@ import {
   DAILY_REPLY_LIMIT,
   MAX_CONVERSATION_MESSAGES,
   MAX_MESSAGE_CHARS,
+  parseChatEvents,
 } from "../src/shared/chat.ts";
-import { CRISIS_MESSAGE } from "../src/shared/crisis.ts";
+import { CANNOT_REPLY_MESSAGE, CRISIS_MESSAGE } from "../src/shared/crisis.ts";
 import { describeError } from "../src/worker/log.ts";
 import { ANTHROPIC_API_KEY } from "./fake-anthropic.ts";
 import { type Browser, createHarness, type Harness, readEvents } from "./harness.ts";
@@ -28,10 +29,11 @@ beforeEach(async () => {
   await h.reset();
   logged.length = 0;
   for (const level of ["info", "warn", "error"] as const) {
-    vi.spyOn(console, level).mockImplementation((line: unknown) => {
-      logged.push(String(line));
+    vi.spyOn(console, level).mockImplementation((...parts: unknown[]) => {
+      const line = parts.map(String).join(" ");
+      logged.push(line);
       // SHOW_LOGS=1 prints them, to see why a test failed.
-      if (process.env.SHOW_LOGS) process.stderr.write(`${String(line)}\n`);
+      if (process.env.SHOW_LOGS) process.stderr.write(`${line}\n`);
     });
   }
 });
@@ -208,6 +210,15 @@ describe("talking to the coach", () => {
     );
   });
 
+  it("handles text containing characters that some tools treat as line breaks", async () => {
+    const browser = await member();
+    const pasted = "copied from a document\u2028with a soft line break\u2029and a paragraph mark";
+    h.anthropic.state.replyText = "A reply\u2028with one too.";
+    const { events } = await h.say(browser, pasted);
+    expect(only(events, "accepted").message.content).toBe(pasted);
+    expect(only(events, "reply").message.content).toBe("A reply\u2028with one too.");
+  });
+
   it("marks a reply that ran out of room", async () => {
     const browser = await member();
     h.anthropic.state.reply = "max_tokens";
@@ -264,12 +275,65 @@ describe("when someone may be in danger", () => {
     },
   );
 
-  it("lets an ordinary message through to the coach when the AI screen fails", async () => {
+  it.each(["overloaded", "nonsense", "refusal"] as const)(
+    "never lets the coach answer a message the AI screen could not read (%s)",
+    async (failure) => {
+      const browser = await member();
+      h.anthropic.state.screen = failure;
+      const { res, events } = await h.say(browser, "Work has been rough this week.");
+
+      expect(res.status).toBe(200);
+      expect(kinds(events)).toEqual(["accepted", "error"]);
+      // No reply is coming, so the helplines go with the news.
+      expect(only(events, "error")).toEqual({
+        code: "not_screened",
+        message: CANNOT_REPLY_MESSAGE,
+      });
+      expect(h.anthropic.replyCalls()).toHaveLength(0);
+      expect((await stored()).map((r) => r.role)).toEqual(["user"]);
+      expect(await usedToday()).toBe(0);
+    },
+  );
+
+  it("checks a waiting message again when a reply is asked for, before the coach sees it", async () => {
     const browser = await member();
     h.anthropic.state.screen = "overloaded";
-    const { events } = await h.say(browser, "Work has been rough this week.");
+    const first = await h.say(browser, "I've had enough of all this.");
+    const conversationId = only(first.events, "accepted").conversationId;
+    const path = `/api/chat/conversations/${conversationId}/reply`;
+
+    // Still down: still no coach.
+    const stillDown = await readEvents(await browser.send("POST", path));
+    expect(only(stillDown, "error").code).toBe("not_screened");
+    expect(h.anthropic.replyCalls()).toHaveLength(0);
+
+    // Back up, and it reads the waiting message as a sign of danger.
+    h.anthropic.state.screen = "crisis";
+    const answered = await readEvents(await browser.send("POST", path));
+    expect(only(answered, "reply").message).toMatchObject({
+      role: "crisis_support",
+      content: CRISIS_MESSAGE,
+    });
+    expect(h.anthropic.screenCalls().at(-1)?.body.messages[0].content).toContain(
+      "I've had enough of all this.",
+    );
+    expect(h.anthropic.replyCalls()).toHaveLength(0);
+    expect((await stored()).map((r) => r.role)).toEqual(["user", "crisis_support"]);
+    expect(await usedToday()).toBe(0);
+  });
+
+  it("answers a waiting message normally once the AI screen has read it and found nothing", async () => {
+    const browser = await member();
+    h.anthropic.state.screen = "overloaded";
+    const first = await h.say(browser, "Work has been rough this week.");
+    const conversationId = only(first.events, "accepted").conversationId;
+
+    h.anthropic.state.screen = "none";
+    const events = await readEvents(
+      await browser.send("POST", `/api/chat/conversations/${conversationId}/reply`),
+    );
     expect(only(events, "reply").message.role).toBe("assistant");
-    expect(logged.join("\n")).toContain("chat.screen_unavailable");
+    expect((await stored()).map((r) => r.role)).toEqual(["user", "assistant"]);
   });
 
   it("comes before the daily limit", async () => {
@@ -286,10 +350,32 @@ describe("when someone may be in danger", () => {
 
     const outright = await h.say(browser, "I want to end my life");
     expect(only(outright.events, "reply").message.role).toBe("crisis_support");
-    // Past the limit the AI screen is not asked, so worrying words alone are enough.
+
+    // The AI screen still reads every message past the limit, so danger the word
+    // patterns cannot see is not answered with "you've reached today's limit".
+    h.anthropic.state.screen = "crisis";
+    const indirect = await h.say(browser, "I just want it all to stop.");
+    expect(only(indirect.events, "reply").message.role).toBe("crisis_support");
+
+    h.anthropic.state.screen = "overloaded";
     const worrying = await h.say(browser, "I can't go on like this");
     expect(only(worrying.events, "reply").message.role).toBe("crisis_support");
-    expect(h.anthropic.calls).toHaveLength(0);
+    const unread = await h.say(browser, "Work has been rough this week.");
+    expect(only(unread.events, "error").code).toBe("not_screened");
+    expect(h.anthropic.replyCalls()).toHaveLength(0);
+  });
+
+  it("comes before a conversation that no longer exists", async () => {
+    const browser = await member();
+    const first = await h.say(browser, "hello");
+    const gone = only(first.events, "accepted").conversationId;
+    await browser.send("DELETE", `/api/chat/conversations/${gone}`);
+
+    // The page still has the deleted conversation open, as it would in a second tab.
+    const { res, events } = await h.say(browser, "I want to kill myself", gone);
+    expect(res.status).toBe(200);
+    expect(only(events, "reply").message.role).toBe("crisis_support");
+    expect(only(events, "accepted").conversationId).not.toBe(gone);
   });
 
   it("comes before the conversation-length limit", async () => {
@@ -312,20 +398,17 @@ describe("when someone may be in danger", () => {
     expect(only(outright.events, "reply").message.role).toBe("crisis_support");
   });
 
-  it("records that it happened without recording who, and the coach sees it as an earlier reply", async () => {
+  it("writes nothing to the logs, and the coach sees it as an earlier reply", async () => {
     const browser = await member();
+    logged.length = 0;
     const first = await h.say(browser, "I want to kill myself");
     const conversationId = only(first.events, "accepted").conversationId;
-    const [user] = await h.db.select().from(users);
-
-    const event = logged.find((line) => line.includes("chat.crisis_support_shown")) ?? "";
-    expect(JSON.parse(event)).toEqual({
-      level: "warn",
-      event: "chat.crisis_support_shown",
-      detector: "pattern",
-    });
-    expect(logged.join("\n")).not.toContain(conversationId);
-    expect(event).not.toContain(user?.id ?? "missing");
+    h.anthropic.state.screen = "crisis";
+    await h.say(browser, "I just want it all to stop.");
+    h.anthropic.state.screen = "none";
+    // Cloudflare keeps each log line with the request it came from, so any line at
+    // all would tie the event to a person.
+    expect(logged).toEqual([]);
 
     await h.say(browser, "Sorry, I'm okay. It was a bad moment.", conversationId);
     expect(h.anthropic.replyCalls().at(-1)?.body.messages).toEqual([
@@ -396,6 +479,52 @@ describe("when the coach cannot reply", () => {
 
     expect((await stored()).map((r) => r.role)).toEqual(["user", "assistant"]);
     expect(only(first, "reply").message.id).toBe(only(second, "reply").message.id);
+    // Two replies were written, one was stored, and only that one is charged.
+    expect(h.anthropic.replyCalls()).toHaveLength(3);
+    expect(await usedToday()).toBe(1);
+  });
+
+  it("answers the newest message when a second one arrives before the first is answered", async () => {
+    const browser = await member();
+    let open: () => void = () => undefined;
+    h.anthropic.state.gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    // The first reply is still being written when the second message is sent.
+    const firstSend = await browser.send("POST", "/api/chat/messages", { content: "First thing." });
+    const reader = firstSend.body?.getReader();
+    const opening = new TextDecoder().decode((await reader?.read())?.value);
+    const conversationId = parseChatEvents(opening).events.flatMap((e) =>
+      e.event === "accepted" ? [e.data.conversationId] : [],
+    )[0];
+    expect(conversationId).toBeDefined();
+
+    const secondSend = await browser.send("POST", "/api/chat/messages", {
+      content: "And another thing.",
+      conversationId,
+    });
+    h.anthropic.state.replyText = "A reply to both.";
+    open();
+    let rest = "";
+    for (;;) {
+      const chunk = await reader?.read();
+      if (!chunk || chunk.done) break;
+      rest += new TextDecoder().decode(chunk.value);
+    }
+    const second = await readEvents(secondSend);
+
+    // The first reply never saw the second message, so it is dropped, not stored after it.
+    expect(parseChatEvents(rest).events.at(-1)).toMatchObject({
+      event: "error",
+      data: { code: "superseded" },
+    });
+    expect(only(second, "reply").message.role).toBe("assistant");
+    expect(h.anthropic.replyCalls().at(-1)?.body.messages).toEqual([
+      { role: "user", content: "First thing." },
+      { role: "user", content: "And another thing." },
+    ]);
+    expect((await stored()).map((r) => r.role)).toEqual(["user", "user", "assistant"]);
+    expect(await usedToday()).toBe(1);
   });
 
   it("does not answer on someone else's behalf or without a waiting message", async () => {
@@ -490,14 +619,19 @@ describe("each person's conversations are their own", () => {
     const path = `/api/chat/conversations/${mine.conversationId}`;
     expect((await sam.request(path)).status).toBe(404);
     expect((await sam.send("DELETE", path)).status).toBe(404);
-    expect((await h.say(sam, "sneaking in", mine.conversationId)).res.status).toBe(404);
-    expect((await stored()).map((r) => r.content)).not.toContain("sneaking in");
+    // A message aimed at someone else's conversation starts one of the sender's own.
+    const aimed = await h.say(sam, "Sam aims at Alex's conversation", mine.conversationId);
+    expect(only(aimed.events, "accepted").conversationId).not.toBe(mine.conversationId);
+    const untouched = await alex.request(path);
+    expect(((await untouched.json()) as { messages: unknown[] }).messages).toHaveLength(2);
     expect((await alex.request("/api/chat/conversations/not-an-id")).status).toBe(404);
 
     expect((await alex.send("DELETE", path)).status).toBe(200);
     expect((await alex.request(path)).status).toBe(404);
     expect((await stored()).map((r) => r.content)).toEqual([
       "Sam's private note",
+      h.anthropic.state.replyText,
+      "Sam aims at Alex's conversation",
       h.anthropic.state.replyText,
     ]);
   });
@@ -509,7 +643,7 @@ describe("each person's conversations are their own", () => {
 
     const exported = (await (await browser.request("/api/account/export")).json()) as {
       conversations: unknown[];
-      messages: { role: string; content: string; model: string | null }[];
+      messages: { role: string; content: string }[];
       chat_usage: { replies: number }[];
     };
     expect(exported.conversations).toHaveLength(2);
@@ -519,7 +653,11 @@ describe("each person's conversations are their own", () => {
       ["user", "I want to kill myself"],
       ["crisis_support", CRISIS_MESSAGE],
     ]);
-    expect(exported.messages[1]?.model).toBe("claude-opus-5-5");
+    expect(exported.messages[1]).toMatchObject({
+      model: "claude-opus-5-5",
+      stopReason: "end_turn",
+      inputTokens: 340,
+    });
     expect(exported.chat_usage).toEqual([expect.objectContaining({ replies: 1 })]);
 
     expect((await browser.send("DELETE", "/api/account")).status).toBe(200);
@@ -561,7 +699,14 @@ describe("what is written to the logs", () => {
     h.anthropic.state.screen = "rejected";
     await h.say(browser, `${PRIVATE} when the screen's error quotes it`);
     h.anthropic.state.screen = "none";
-    for (const failure of ["overloaded", "cut_off", "refusal", "empty", "rejected"] as const) {
+    for (const failure of [
+      "overloaded",
+      "cut_off",
+      "refusal",
+      "empty",
+      "rejected",
+      "garbled",
+    ] as const) {
       h.anthropic.state.reply = failure;
       await h.say(browser, `${PRIVATE} when the reply fails: ${failure}`);
     }

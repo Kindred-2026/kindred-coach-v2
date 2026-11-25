@@ -43,8 +43,7 @@ export function Privacy() {
           <li>
             Technical logs: the time, the page address, error codes, an internal account number, and
             for each coach reply its size and how long it took. Never anything you or the coach
-            write. When crisis helplines are shown, the log records only that it happened, not to
-            whom.
+            write. Nothing is logged when crisis helplines are shown.
           </li>
         </ul>
         <p>

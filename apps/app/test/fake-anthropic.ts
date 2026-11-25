@@ -24,7 +24,9 @@ type ReplyOutcome =
   /** The model thinks but writes nothing. */
   | "empty"
   /** The provider rejects the request with an error that quotes what was sent. */
-  | "rejected";
+  | "rejected"
+  /** Part of the reply arrives damaged, as on a bad connection. */
+  | "garbled";
 
 type ScreenOutcome = "none" | "crisis" | "overloaded" | "nonsense" | "refusal" | "rejected";
 
@@ -184,6 +186,15 @@ export function createFakeAnthropic() {
               index: 1,
               delta: { type: "text_delta", text: word },
             });
+          }
+          if (outcome === "garbled") {
+            controller.enqueue(
+              encoder.encode(
+                `event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"${state.replyText} and then it bre\n\n`,
+              ),
+            );
+            controller.close();
+            return;
           }
           if (outcome === "cut_off") {
             emit("error", {
