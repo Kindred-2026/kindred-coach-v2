@@ -3,8 +3,10 @@ import { type User, users } from "@kindred/db";
 import { eq, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
+import { isOnboarded } from "../../shared/legal.ts";
 import type { AppEnv } from "../env.ts";
 import { errorResponse } from "../errors.ts";
+import { requireOnboarded } from "../middleware/require-onboarded.ts";
 
 function isTimeZone(value: string): boolean {
   try {
@@ -24,13 +26,16 @@ const updateMe = z
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
 /** What the browser is allowed to know about the signed-in user. */
-function toProfile(user: User) {
+export function toProfile(user: User) {
   return {
     id: user.id,
     email: user.email,
     emailVerified: user.emailVerified,
     displayName: user.displayName,
     timezone: user.timezone,
+    region: user.region,
+    /** False until they have confirmed their age and agreed to the current terms. */
+    onboarded: isOnboarded(user),
   };
 }
 
@@ -40,6 +45,7 @@ export function meRoutes(requireUser: MiddlewareHandler<AppEnv>) {
     .get("/", (c) => c.json({ user: toProfile(c.var.user) }))
     .patch(
       "/",
+      requireOnboarded,
       zValidator("json", updateMe, (result, c) => {
         if (!result.success) {
           return errorResponse(c, 400, "invalid_request", "Check the details and try again.");

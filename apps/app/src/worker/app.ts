@@ -8,6 +8,8 @@ import { errorResponse } from "./errors.ts";
 import { describeError, log } from "./log.ts";
 import { requestContext } from "./middleware/request-context.ts";
 import { sameOriginOnly } from "./middleware/same-origin.ts";
+import { accountRoutes } from "./routes/account.ts";
+import { consentRoutes } from "./routes/consent.ts";
 import { meRoutes } from "./routes/me.ts";
 
 export type AppOptions = AuthOptions;
@@ -27,7 +29,16 @@ export function createApp(options: AppOptions = {}) {
       await db.execute(sql`select 1`);
       return c.json({ ok: true });
     })
-    .route("/me", meRoutes(auth.requireUser));
+    .route("/me", meRoutes(auth.requireUser))
+    .route("/consent", consentRoutes(auth.requireUser))
+    .route(
+      "/account",
+      accountRoutes({
+        requireUser: auth.requireUser,
+        signOut: auth.signOut,
+        fetch: options.fetch ?? fetch,
+      }),
+    );
 
   const app = new Hono<AppEnv>()
     .use(requestContext)

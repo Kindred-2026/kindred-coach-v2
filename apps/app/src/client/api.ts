@@ -1,4 +1,5 @@
 import { hc, type InferResponseType } from "hono/client";
+import { CONSENT_VERSION } from "../shared/legal.ts";
 import type { AppType } from "../worker/app.ts";
 
 /**
@@ -49,6 +50,34 @@ export async function updateMe(changes: {
   const res = await api.api.me.$patch({ json: changes });
   if (res.status !== 200) throw await toApiError(res);
   return (await res.json()).user;
+}
+
+/**
+ * Records that the person confirmed their age and agreed to the terms shown on the
+ * welcome screen. Call it only after they have ticked every box there.
+ */
+export async function giveConsent(region: string): Promise<Profile> {
+  const res = await api.api.consent.$post({
+    json: { region, version: CONSENT_VERSION, adult: true, terms: true, healthInformation: true },
+  });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).user;
+}
+
+export async function withdrawConsent(): Promise<Profile> {
+  const res = await api.api.consent.$delete();
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).user;
+}
+
+/** A link to this downloads everything held about the signed-in person. */
+export const EXPORT_URL = "/api/account/export";
+
+/** Deletes the account and everything in it, then leaves the page. */
+export async function deleteAccount(): Promise<void> {
+  const res = await api.api.account.$delete();
+  if (res.status !== 200) throw await toApiError(res);
+  window.location.assign((await res.json()).redirectTo);
 }
 
 /** Ends the session here and at Auth0, then leaves the page. */

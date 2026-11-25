@@ -1,4 +1,5 @@
 import type { Db, User } from "@kindred/db";
+import type { Context } from "hono";
 
 /** Everything the Worker reads from its environment. Declared in wrangler.jsonc. */
 export interface Bindings {
@@ -21,3 +22,4 @@ export interface Variables {
 }
 
 export type AppEnv = { Bindings: Bindings; Variables: Variables };
+export type AppContext = Context<AppEnv>;

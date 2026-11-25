@@ -1,13 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Outlet } from "react-router";
+import { Link, Outlet } from "react-router";
 import { type Profile, signOut, updateMe } from "../api.ts";
 import { meQueryKey, useMeQuery } from "../session.ts";
 import { SignIn } from "./sign-in.tsx";
+import { Welcome } from "./welcome.tsx";
 
 /**
  * Decides what the whole app shows: a loading state, a real error (never dressed up
- * as "nothing here"), the sign-in page, or the signed-in app.
+ * as "nothing here"), the sign-in page, the agreement screen, or the signed-in app.
  */
 export function Root() {
   const me = useMeQuery();
@@ -46,6 +47,9 @@ export function Root() {
 
   if (me.data === null) return <SignIn />;
 
+  // Nothing else in the app is reachable until age and agreement are on record.
+  if (!me.data.onboarded) return <Welcome profile={me.data} />;
+
   return <SignedIn profile={me.data} />;
 }
 
@@ -56,18 +60,26 @@ function SignedIn({ profile }: { profile: Profile }) {
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4">
       <header className="flex items-center justify-between py-4">
-        <span className="flex items-center gap-2 font-semibold">
+        <Link to="/" className="flex items-center gap-2 font-semibold">
           <img src="/icon.svg" alt="" className="size-7" />
           Kindred Coach
-        </span>
-        <button
-          type="button"
-          onClick={() => logout.mutate()}
-          disabled={logout.isPending}
-          className="rounded-lg px-3 py-1.5 text-sm text-stone-600 hover:bg-stone-200 disabled:opacity-60 dark:text-stone-300 dark:hover:bg-stone-800"
-        >
-          {logout.isPending ? "Signing out…" : "Sign out"}
-        </button>
+        </Link>
+        <nav className="flex items-center gap-1 text-sm">
+          <Link
+            to="/account"
+            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
+          >
+            Account
+          </Link>
+          <button
+            type="button"
+            onClick={() => logout.mutate()}
+            disabled={logout.isPending}
+            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 disabled:opacity-60 dark:text-stone-300 dark:hover:bg-stone-800"
+          >
+            {logout.isPending ? "Signing out…" : "Sign out"}
+          </button>
+        </nav>
       </header>
       {logout.isError && (
         <p role="alert" className="mb-2 text-sm text-red-700 dark:text-red-400">
