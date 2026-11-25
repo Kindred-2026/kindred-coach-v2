@@ -1,4 +1,5 @@
 import { hc, type InferResponseType } from "hono/client";
+import type { ChatEvent, ChatMessage } from "../shared/chat.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
 import type { AppType } from "../worker/app.ts";
 
@@ -93,4 +94,69 @@ export function signInUrl(): string {
   query.delete("signin");
   const here = window.location.pathname + (query.size > 0 ? `?${query}` : "");
   return `/auth/login?return_to=${encodeURIComponent(here)}`;
+}
+
+export type ConversationSummary = InferResponseType<
+  typeof api.api.chat.conversations.$get,
+  200
+>["conversations"][number];
+
+export async function listConversations(): Promise<ConversationSummary[]> {
+  const res = await api.api.chat.conversations.$get();
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).conversations;
+}
+
+export async function fetchConversation(id: string): Promise<ChatMessage[]> {
+  const res = await api.api.chat.conversations[":id"].$get({ param: { id } });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).messages;
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  const res = await api.api.chat.conversations[":id"].$delete({ param: { id } });
+  if (res.status !== 200) throw await toApiError(res);
+}
+
+/**
+ * Reads a chat answer as it arrives. The server sends a stream of events, not one
+ * JSON body, so that the reply can appear while it is still being written.
+ */
+async function* chatEvents(path: string, body?: unknown): AsyncGenerator<ChatEvent> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (res.status !== 200 || !res.body) throw await toApiError(res);
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffered = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffered += value;
+    // Events are separated by a blank line; the last piece may still be incomplete.
+    const blocks = buffered.split("\n\n");
+    buffered = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (event && data !== undefined) yield { event, data: JSON.parse(data) } as ChatEvent;
+    }
+  }
+}
+
+/** Sends a message to the coach. Leave `conversationId` out to start a new conversation. */
+export function sendChatMessage(content: string, conversationId: string | null) {
+  return chatEvents("/api/chat/messages", {
+    content,
+    ...(conversationId === null ? {} : { conversationId }),
+  });
+}
+
+/** Asks again for a reply to the last message, when it never got one. */
+export function retryChatReply(conversationId: string) {
+  return chatEvents(`/api/chat/conversations/${encodeURIComponent(conversationId)}/reply`);
 }

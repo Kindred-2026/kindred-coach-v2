@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -96,5 +106,75 @@ export const accountDeletions = pgTable(
   (t) => [index("account_deletions_auth0_sub_idx").on(t.auth0Sub)],
 );
 
+/**
+ * One thread of talk with the coach. It has no title or summary of its own: what was
+ * said lives only in `messages`.
+ */
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    // When the most recent message was added.
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("conversations_user_id_updated_at_idx").on(t.userId, t.updatedAt)],
+);
+
+/**
+ * What the person wrote and what they were shown in reply, in order. Ids are
+ * time-ordered, so sorting by `id` is sorting by when each was written.
+ *
+ * `user_id` repeats the conversation's owner so that every read and write can be
+ * scoped to the signed-in person directly.
+ */
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // "user", "assistant" (written by the AI model) or "crisis_support" (the app's
+    // fixed crisis message, never written by the model).
+    role: text().notNull(),
+    content: text().notNull(),
+    // For "assistant" rows: the model that wrote it, why it stopped, and what it cost.
+    model: text(),
+    stopReason: text("stop_reason"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("messages_conversation_id_id_idx").on(t.conversationId, t.id),
+    index("messages_user_id_idx").on(t.userId),
+  ],
+);
+
+/**
+ * How many coach replies each person has asked for on each day (UTC). Kept apart
+ * from `messages` so that deleting a conversation does not reset the day's allowance.
+ */
+export const chatUsage = pgTable(
+  "chat_usage",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date({ mode: "string" }).notNull(),
+    replies: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
+export type Conversation = typeof conversations.$inferSelect;
+export type Message = typeof messages.$inferSelect;

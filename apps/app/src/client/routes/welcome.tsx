@@ -156,9 +156,11 @@ function KeyPoints() {
         advertising.
       </Point>
       <Point title="Who else handles it">
-        The companies that run the app for us: sign-in, hosting and the database. The database is in
-        Canada. These companies are based in the United States and some handling happens outside
-        Canada, where courts and government authorities can lawfully demand access.
+        The companies that run the app for us: sign-in, hosting, the database, and the AI model that
+        writes the coach's replies. The database is in Canada. What you write to the coach is sent
+        to the AI company in the United States to produce each reply. All of these companies are
+        based in the United States, where courts and government authorities can lawfully demand
+        access.
       </Point>
       <Point title="What could go wrong">
         No online service can promise perfect security. If there were a breach, what you have

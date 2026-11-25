@@ -33,7 +33,7 @@
   },
 
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
-  "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET"] },
+  "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET", "ANTHROPIC_API_KEY"] },
 
   // Hourly housekeeping (expired sessions).
   "triggers": { "crons": ["17 * * * *"] },

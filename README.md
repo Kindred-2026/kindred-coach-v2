@@ -5,9 +5,11 @@
 An AI wellness-coaching web app. This repository is the second version, rebuilt from scratch.
 
 So far it contains the foundation (the web app shell, sign-in, the database, and the
-pipeline that tests and ships it) and the privacy basics: a recorded agreement and age
+pipeline that tests and ships it), the privacy basics (a recorded agreement and age
 confirmation before anything else, a download of everything held about a person, and
-account deletion. The coach, check-ins, reminders and billing come next.
+account deletion), and the coach: a conversation with an AI model, behind a safety check
+that shows crisis helplines when someone may be in danger. Check-ins, reminders and
+billing come next.
 
 ## How it is put together
 
@@ -17,11 +19,39 @@ account deletion. The coach, check-ins, reminders and billing come next.
 | Server   | One Cloudflare Worker (Hono) serving `/api/*` and `/auth/*`                | `apps/app/src/worker`      |
 | Database | PlanetScale Postgres 18 in Montreal, reached through Cloudflare Hyperdrive | `packages/db`              |
 | Sign-in  | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth` |
+| Coach    | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat` |
 
 The web app and the server ship together as one deployment, on one address. The
 browser never holds a token: after sign-in it has a single encrypted cookie that
 page scripts cannot read, and the matching session lives in the database, so it can be
 ended from the server at any time.
+
+## The coach
+
+A message goes through these steps, in this order (`src/worker/routes/chat.ts`):
+
+1. **Word patterns** (`chat/screen.ts`). If the person says outright that they want to
+   die or hurt themselves, the app's fixed crisis message is the reply. No model is
+   called, so this works even when Anthropic is unreachable.
+2. **AI screen** (`classifyRisk` in `chat/model.ts`). A small model reads the message
+   with the last few turns and answers "crisis" or "none". On "crisis" the fixed crisis
+   message is the reply. If the screen cannot be reached and the message contains
+   worrying words, the crisis message is shown anyway.
+3. **Limits.** Only now are the daily reply limit and the conversation length checked.
+4. **The coach model** writes the reply, which is streamed to the screen as it is
+   written and stored when complete. Its instructions (`chat/prompt.ts`) repeat the
+   crisis steps, for anything the first two checks miss.
+
+Crisis wording and helplines live in one file, `src/shared/crisis.ts`, read by the
+screen, the stored message and the model's instructions. The chat screen also shows 911
+and 9-8-8 under the message box at all times.
+
+**The crisis wording, the word patterns and both sets of model instructions are drafts.
+None has been reviewed by a clinician. That review must happen before the coach is
+opened to the public.**
+
+The model names, and the setting that keeps Anthropic's handling in the United States
+(which the privacy policy states), are constants at the top of `chat/model.ts`.
 
 ## Run it on your machine
 
@@ -32,7 +62,7 @@ pnpm install
 pnpm db:up                    # starts Postgres 18 in Docker
 cp .env.example .env          # tells the database commands where Postgres is
 pnpm db:migrate               # creates the tables
-cp apps/app/.dev.vars.example apps/app/.dev.vars   # then fill in the Auth0 dev values
+cp apps/app/.dev.vars.example apps/app/.dev.vars   # then fill in the Auth0 dev values and an Anthropic API key
 pnpm dev                      # http://localhost:5173
 ```
 
@@ -60,10 +90,20 @@ These exist because the first version broke each of them.
 - **Migrations run before the new code goes live**, so a migration must still work
   with the code already running. Add things in one release; remove them in a later one.
 - **No test-only code in the deployed app.** Tests sign in through a fake Auth0 that
-  speaks the real protocol (`apps/app/test/fake-auth0.ts`); nothing is switched off.
+  speaks the real protocol (`apps/app/test/fake-auth0.ts`) and talk to a fake Anthropic
+  API that does the same (`apps/app/test/fake-anthropic.ts`); nothing is switched off.
 - **Logs carry ids and codes only.** Never message text, emails or health data.
   Cloudflare stores logs outside Canada. `console` is banned by the linter; use
-  `src/worker/log.ts`.
+  `src/worker/log.ts`. Error messages from the database and from Anthropic can quote
+  what a person typed, so they are never logged: use `describeError` or
+  `describeModelError`. The record that crisis helplines were shown carries no user,
+  conversation or request id.
+- **Crisis safety comes before every limit.** Nothing that can turn a message away
+  (a daily limit today, a paywall later) may run before the safety check.
+- **Add a test phrase with every change to the crisis patterns**
+  (`apps/app/test/screen.test.ts`).
+- **Anthropic is told nothing about who is writing:** no email, no account id. Only the
+  conversation and the name the person asked to be called.
 - **Every query is scoped to the signed-in user's id** taken from the session, never
   from the request.
 - **Anything that changes data must come from our own pages.** The server rejects
@@ -115,11 +155,12 @@ Nothing here is created automatically. Do these once, in this order.
 
 2. Put the id it prints into `apps/app/wrangler.jsonc` (`hyperdrive[0].id`), and set
    `APP_BASE_URL`, `AUTH0_DOMAIN` and `AUTH0_CLIENT_ID` under `vars`.
-3. Set the two secrets:
+3. Set the three secrets (the Anthropic key comes from step 4):
 
    ```sh
    pnpm --filter @kindred/app exec wrangler secret put AUTH0_CLIENT_SECRET
    openssl rand -base64 48 | pnpm --filter @kindred/app exec wrangler secret put SESSION_SECRET
+   pnpm --filter @kindred/app exec wrangler secret put ANTHROPIC_API_KEY
    ```
 
 4. Add the app's address as a custom domain on the Worker.
@@ -145,7 +186,21 @@ deletions still remove everything from our database but stay listed in
 `AUTH0_DOMAIN` must be the tenant's own domain (`something.ca.auth0.com`), not a custom
 login domain.
 
-### 4. GitHub
+### 4. Anthropic
+
+1. In the Claude Console, create a workspace for this app alone, so its spending and
+   its key are separate from anything else, and create an API key in it.
+2. Set a monthly spend limit on the workspace. Each person is limited to
+   `DAILY_REPLY_LIMIT` replies a day (`src/shared/chat.ts`), but the workspace limit is
+   the backstop.
+3. The app asks for United States-only handling on every request. That costs 10% more
+   than letting Anthropic use any country, and it is what the privacy policy promises.
+4. The first time a real key is in place, send one ordinary message and one that should
+   trigger the crisis message, and check the Worker logs for `chat.screen_unavailable`
+   or `chat.reply_failed`. The tests cover the app's side of the conversation with
+   Anthropic, not Anthropic's.
+
+### 5. GitHub
 
 Repository **secrets**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
 `DATABASE_MIGRATE_URL` (the schema-owner role).
@@ -156,7 +211,7 @@ above is in place. Until then pushes to `main` are tested but not deployed.
 Create an environment named `production` and add yourself as a required reviewer if
 you want to approve each deploy.
 
-### 5. GitLab mirror
+### 6. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag on each push.
 
@@ -172,7 +227,7 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 
 Never commit to GitLab directly: the next mirror run overwrites it.
 
-### 6. Linear
+### 7. Linear
 
 Connect the GitHub integration to this repository. Put the issue key in the branch
 name or pull-request title (for example `KIN-12`) and Linear links and moves the issue

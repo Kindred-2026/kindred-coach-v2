@@ -438,7 +438,14 @@ describe("profile updates", () => {
     const browser = h.browser();
     await h.signIn(browser, ALEX);
     await h.agree(browser);
-    for (const body of [{ timezone: "Mars/Olympus" }, { displayName: "" }, {}, { timezone: 5 }]) {
+    for (const body of [
+      { timezone: "Mars/Olympus" },
+      { displayName: "" },
+      { displayName: "two\nlines" },
+      { displayName: "nul\u0000l" },
+      {},
+      { timezone: 5 },
+    ]) {
       const res = await browser.send("PATCH", "/api/me", body);
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: { code: "invalid_request" } });

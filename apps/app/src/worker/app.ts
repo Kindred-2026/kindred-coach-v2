@@ -9,6 +9,7 @@ import { describeError, log } from "./log.ts";
 import { requestContext } from "./middleware/request-context.ts";
 import { sameOriginOnly } from "./middleware/same-origin.ts";
 import { accountRoutes } from "./routes/account.ts";
+import { chatRoutes } from "./routes/chat.ts";
 import { consentRoutes } from "./routes/consent.ts";
 import { meRoutes } from "./routes/me.ts";
 
@@ -20,6 +21,7 @@ export type AppOptions = AuthOptions;
  */
 export function createApp(options: AppOptions = {}) {
   const auth = createAuth(options);
+  const network = options.fetch ?? fetch;
 
   const api = new Hono<AppEnv>()
     .get("/health", (c) => c.json({ ok: true }))
@@ -36,9 +38,10 @@ export function createApp(options: AppOptions = {}) {
       accountRoutes({
         requireUser: auth.requireUser,
         signOut: auth.signOut,
-        fetch: options.fetch ?? fetch,
+        fetch: network,
       }),
-    );
+    )
+    .route("/chat", chatRoutes({ requireUser: auth.requireUser, fetch: network }));
 
   const app = new Hono<AppEnv>()
     .use(requestContext)

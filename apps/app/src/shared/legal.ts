@@ -7,7 +7,7 @@ import { isServedRegion } from "./regions.ts";
  * a new kind of information collected, a new company handling it, a new purpose.
  * Everyone is then asked to agree again before they can carry on using the app.
  */
-export const CONSENT_VERSION = "2026-11-24-draft";
+export const CONSENT_VERSION = "2026-11-25-draft";
 
 /** Where privacy questions and requests go. Shown on the privacy page. */
 export const PRIVACY_CONTACT_EMAIL = "kindredaicoach@gmail.com";
