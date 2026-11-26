@@ -6,7 +6,15 @@ import { addDays, isDay } from "../../shared/day.ts";
 import { type NextStep, nextStep } from "../../shared/today.ts";
 import { setHabitDone } from "../api.ts";
 import { AlwaysThere } from "../components/crisis-support.tsx";
-import { Lines, Loading, LoadProblem, mainButton, SaveProblem } from "../components/entry.tsx";
+import {
+  dangerButton,
+  Lines,
+  Loading,
+  LoadProblem,
+  mainButton,
+  quietButton,
+  SaveProblem,
+} from "../components/entry.tsx";
 import { Patterns } from "../components/patterns.tsx";
 import { dayKey, longDay, refreshCheckIns, shortDay, useDay, useNow } from "../days.ts";
 import { NotFound } from "./not-found.tsx";
@@ -291,6 +299,8 @@ function HabitTicks({ record }: { record: DayRecord }) {
   const queryClient = useQueryClient();
   const key = dayKey(record.day);
   const [failure, setFailure] = useState<unknown>(null);
+  // On a day that can no longer be changed: the tick someone has asked to take away.
+  const [removing, setRemoving] = useState<string | null>(null);
   const show = (id: string, done: boolean) =>
     queryClient.setQueryData<DayRecord>(
       key,
@@ -341,6 +351,35 @@ function HabitTicks({ record }: { record: DayRecord }) {
               />
               <span className="break-words">{habit.name}</span>
             </label>
+            {/* A day too far back to change: a tick cannot be added, but one can be taken away. */}
+            {!record.canChange &&
+              habit.done &&
+              (removing === habit.id ? (
+                <div className="mb-2 ml-8 flex flex-wrap items-center gap-2">
+                  <span>Remove this tick for good?</span>
+                  <button
+                    type="button"
+                    className={dangerButton}
+                    onClick={() => {
+                      setRemoving(null);
+                      tick.mutate({ id: habit.id, done: false });
+                    }}
+                  >
+                    Remove
+                  </button>
+                  <button type="button" className={quietButton} onClick={() => setRemoving(null)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="mb-2 ml-8 text-stone-600 underline dark:text-stone-400"
+                  onClick={() => setRemoving(habit.id)}
+                >
+                  Remove this tick
+                </button>
+              ))}
           </li>
         ))}
       </ul>

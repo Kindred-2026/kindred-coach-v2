@@ -151,7 +151,7 @@ export function Privacy() {
             <strong>Delete it:</strong> delete any conversation from the Coach page, any check-in or
             habit from its own page, or your whole account from your Account page, at any time. A
             check-in can be changed for seven days after its day; after that it can be read and
-            deleted.
+            deleted, and a habit's tick for that day can be taken away.
           </li>
           <li>
             <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed

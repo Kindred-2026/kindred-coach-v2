@@ -39,6 +39,7 @@ CREATE TABLE "habits" (
 	"archived_on" date,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "habits_id_user_id_key" UNIQUE("id","user_id"),
 	CONSTRAINT "habits_name_check" CHECK (char_length("habits"."name") between 1 and 100),
 	CONSTRAINT "habits_description_check" CHECK (char_length("habits"."description") <= 500),
 	CONSTRAINT "habits_archived_on_check" CHECK ("habits"."archived_on" >= "habits"."started_on")
@@ -60,8 +61,8 @@ CREATE TABLE "morning_check_ins" (
 --> statement-breakpoint
 ALTER TABLE "evening_reflections" ADD CONSTRAINT "evening_reflections_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "gratitude_entries" ADD CONSTRAINT "gratitude_entries_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "habit_checks" ADD CONSTRAINT "habit_checks_habit_id_habits_id_fk" FOREIGN KEY ("habit_id") REFERENCES "public"."habits"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "habit_checks" ADD CONSTRAINT "habit_checks_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "habit_checks" ADD CONSTRAINT "habit_checks_habit_id_user_id_habits_fk" FOREIGN KEY ("habit_id","user_id") REFERENCES "public"."habits"("id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "habits" ADD CONSTRAINT "habits_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "morning_check_ins" ADD CONSTRAINT "morning_check_ins_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "habit_checks_user_id_day_idx" ON "habit_checks" USING btree ("user_id","day");--> statement-breakpoint

@@ -316,10 +316,9 @@ export function dayRoutes(requireUser: MiddlewareHandler<AppEnv>) {
         zValidator("param", dayAndHabitParam, (result, c) => {
           if (!result.success) return noSuchHabit(c);
         }),
+        // Like deleting an entry, never refused for being too far back.
         async (c) => {
           const { day, id } = c.req.valid("param");
-          const shut = refuseUnlessOpen(c, day);
-          if (shut) return shut;
           const db = await c.var.db();
           await untickHabit(db, c.var.user.id, id, day);
           return c.json({ ok: true });

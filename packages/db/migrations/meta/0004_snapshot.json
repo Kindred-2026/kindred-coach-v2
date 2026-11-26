@@ -1,5 +1,5 @@
 {
-  "id": "95bca57e-0654-4139-b3d1-6584f32fc63b",
+  "id": "6db64054-9772-4e5a-9f07-6e1a945041c7",
   "prevId": "d105cfc1-7279-4037-841a-c4c0f6b639a2",
   "version": "7",
   "dialect": "postgresql",
@@ -515,19 +515,6 @@
         }
       },
       "foreignKeys": {
-        "habit_checks_habit_id_habits_id_fk": {
-          "name": "habit_checks_habit_id_habits_id_fk",
-          "tableFrom": "habit_checks",
-          "tableTo": "habits",
-          "columnsFrom": [
-            "habit_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "habit_checks_user_id_users_id_fk": {
           "name": "habit_checks_user_id_users_id_fk",
           "tableFrom": "habit_checks",
@@ -537,6 +524,21 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "habit_checks_habit_id_user_id_habits_fk": {
+          "name": "habit_checks_habit_id_user_id_habits_fk",
+          "tableFrom": "habit_checks",
+          "tableTo": "habits",
+          "columnsFrom": [
+            "habit_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "id",
+            "user_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -645,7 +647,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "habits_id_user_id_key": {
+          "name": "habits_id_user_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "user_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "habits_name_check": {

@@ -3,12 +3,14 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   pgTable,
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -289,6 +291,9 @@ export const habits = pgTable(
   },
   (t) => [
     index("habits_user_id_idx").on(t.userId),
+    // Not a rule of its own (`id` is already unique): it is what lets a tick point at
+    // a habit and its owner together. See `habit_checks`.
+    unique("habits_id_user_id_key").on(t.id, t.userId),
     check("habits_name_check", sql`char_length(${t.name}) between 1 and 100`),
     check("habits_description_check", sql`char_length(${t.description}) <= 500`),
     check("habits_archived_on_check", sql`${t.archivedOn} >= ${t.startedOn}`),
@@ -300,14 +305,13 @@ export const habits = pgTable(
  * deletes it. The key makes a second tick for the same day impossible.
  *
  * `user_id` repeats the habit's owner so that every read can be scoped to the
- * signed-in person directly.
+ * signed-in person directly. The link to the habit is by habit and owner together, so
+ * the database itself refuses a tick filed under anyone but the habit's owner.
  */
 export const habitChecks = pgTable(
   "habit_checks",
   {
-    habitId: uuid("habit_id")
-      .notNull()
-      .references(() => habits.id, { onDelete: "cascade" }),
+    habitId: uuid("habit_id").notNull(),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -316,6 +320,11 @@ export const habitChecks = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.habitId, t.day] }),
+    foreignKey({
+      name: "habit_checks_habit_id_user_id_habits_fk",
+      columns: [t.habitId, t.userId],
+      foreignColumns: [habits.id, habits.userId],
+    }).onDelete("cascade"),
     index("habit_checks_user_id_day_idx").on(t.userId, t.day),
   ],
 );

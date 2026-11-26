@@ -101,8 +101,10 @@ The morning check-in, the evening reflection, gratitude and habits
 - **One entry per person per day is the table's primary key.** Saving again changes the
   entry. Two tabs, two devices or a retry cannot make a second one. A habit tick is a
   row keyed by habit and day, so it cannot be counted twice, and unticking deletes it.
+  The database also refuses a tick filed under anyone but the habit's owner.
 - **A day can be filled in or changed for seven days, and deleted at any time.** Nobody
-  has to delete their account to remove something they wrote.
+  has to delete their account to remove something they wrote, and a single old habit
+  tick can be taken away without deleting the habit.
 - **A form always opens on what the server has now**, never on a copy another screen
   loaded earlier (`useDayForWriting`). Saving replaces the whole entry, so a form opened
   on an old copy could wipe what was written meanwhile on another device.
@@ -111,9 +113,10 @@ The morning check-in, the evening reflection, gratitude and habits
 - **Nothing is answered for the person.** No question is required and none has a
   default, so every stored answer is one somebody gave. Choices from a list are checked
   by the server and again by the database.
-- **One function works out every streak** (`streakOf` in `src/shared/streaks.ts`), over
-  everything ever recorded. A streak runs up to yesterday while today is still open, so
-  it does not read zero every morning.
+- **One function works out every streak** (`streakOfRuns` in `src/shared/streaks.ts`),
+  over everything ever recorded. A streak runs up to yesterday while today is still
+  open, so it does not read zero every morning. The database hands over each unbroken
+  run of days as one row, so a long history is not read day by day on every visit.
 - **Check-ins are not sent to any AI model, and the coach cannot see them.** Because of
   that, only the word patterns can read what is written in them. The screens run the
   patterns in the browser when Save is pressed and show the helplines beside the entry

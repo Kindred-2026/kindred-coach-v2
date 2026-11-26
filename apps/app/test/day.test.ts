@@ -8,7 +8,7 @@ import {
   deviceDay,
   isDay,
 } from "../src/shared/day.ts";
-import { streakOf } from "../src/shared/streaks.ts";
+import { streakOf, streakOfRuns } from "../src/shared/streaks.ts";
 import { oneLine, storable } from "../src/shared/text.ts";
 
 describe("a calendar day", () => {
@@ -120,6 +120,24 @@ describe("a streak", () => {
     const year = Array.from({ length: 400 }, (_, i) => addDays(today, -i));
     expect(streakOf([...year].reverse(), today)).toEqual({ current: 400, longest: 400 });
     expect(streakOf([today, today, addDays(today, -1)], today)).toEqual({ current: 2, longest: 2 });
+  });
+
+  it("is the same worked out from whole runs of days as from the days themselves", () => {
+    const runs = [
+      { from: addDays(today, -9), to: addDays(today, -6) },
+      { from: addDays(today, -2), to: addDays(today, -1) },
+    ];
+    expect(streakOfRuns(runs, today)).toEqual({ current: 2, longest: 4 });
+    expect(streakOf(back(9, 8, 7, 6, 2, 1), today)).toEqual({ current: 2, longest: 4 });
+    // A run that reaches past today counts only up to today.
+    expect(streakOfRuns([{ from: addDays(today, -1), to: addDays(today, 3) }], today)).toEqual({
+      current: 2,
+      longest: 2,
+    });
+    expect(streakOfRuns([{ from: addDays(today, 1), to: addDays(today, 3) }], today)).toEqual({
+      current: 0,
+      longest: 0,
+    });
   });
 
   it("ignores days after today", () => {

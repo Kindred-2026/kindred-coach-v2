@@ -31,7 +31,7 @@ import {
   type ProgressRange,
 } from "../../shared/checkins.ts";
 import { addDays } from "../../shared/day.ts";
-import { streakOf } from "../../shared/streaks.ts";
+import { type Run, streakOfRuns } from "../../shared/streaks.ts";
 
 /*
  * Every query here takes the signed-in person's id and filters by it. A day or a habit
@@ -438,8 +438,10 @@ export async function readHistory(
 /**
  * The last `range` days ending on `today`, and the streaks as they stand on `today`.
  *
- * Streaks are worked out from everything ever recorded, by the one function every
- * streak in the app uses (`streakOf`), so no two screens can disagree about them.
+ * Streaks reach back over everything ever recorded, but the days themselves are not
+ * read for that: the database hands back each unbroken run of days as one row (first
+ * day and last), and the one function every streak in the app uses (`streakOfRuns`)
+ * works from those. Day-by-day rows are read only for the range being drawn.
  */
 export async function readProgress(
   db: Db,
@@ -449,11 +451,33 @@ export async function readProgress(
 ): Promise<Progress> {
   const from = addDays(today, -(range - 1));
 
-  const checkInDays = await db.execute<{ day: string }>(sql`
-    select "day"::text as "day" from ${morningCheckIns} where ${morningCheckIns.userId} = ${userId}
-    union
-    select "day"::text as "day" from ${eveningReflections} where ${eveningReflections.userId} = ${userId}
+  // Numbering the days in order and taking that number away from each date gives the
+  // same answer for every day of an unbroken run, and a different one for each run.
+  const checkInRuns = await db.execute<Run>(sql`
+    select min("day")::text as "from", max("day")::text as "to"
+    from (
+      select "day", "day" - (row_number() over (order by "day"))::int as "run"
+      from (
+        select "day" from ${morningCheckIns}
+        where ${morningCheckIns.userId} = ${userId} and "day" <= ${today}::date
+        union
+        select "day" from ${eveningReflections}
+        where ${eveningReflections.userId} = ${userId} and "day" <= ${today}::date
+      ) as recorded
+    ) as numbered
+    group by "run"
   `);
+  const habitRuns = await db.execute<Run & { habit: string }>(sql`
+    select "habit_id"::text as "habit", min("day")::text as "from", max("day")::text as "to"
+    from (
+      select "habit_id", "day",
+        "day" - (row_number() over (partition by "habit_id" order by "day"))::int as "run"
+      from ${habitChecks}
+      where ${habitChecks.userId} = ${userId} and "day" <= ${today}::date
+    ) as numbered
+    group by "habit_id", "run"
+  `);
+
   const mornings = await db
     .select({ day: morningCheckIns.day, mentalLoad: morningCheckIns.mentalLoad })
     .from(morningCheckIns)
@@ -489,19 +513,15 @@ export async function readProgress(
     .from(habits)
     .where(eq(habits.userId, userId))
     .orderBy(asc(habits.id));
-  // Every tick, not only those in range: a streak can be longer than the range.
   const ticks = await db
     .select({ habitId: habitChecks.habitId, day: habitChecks.day })
     .from(habitChecks)
-    .where(eq(habitChecks.userId, userId));
+    .where(
+      and(eq(habitChecks.userId, userId), gte(habitChecks.day, from), lte(habitChecks.day, today)),
+    );
 
-  const ticked = new Map<string, Set<string>>();
-  for (const tick of ticks) {
-    const days = ticked.get(tick.habitId) ?? new Set<string>();
-    days.add(tick.day);
-    ticked.set(tick.habitId, days);
-  }
-  const doneOn = (habitId: string, day: string) => ticked.get(habitId)?.has(day) ?? false;
+  const ticked = new Set(ticks.map((tick) => `${tick.habitId} ${tick.day}`));
+  const doneOn = (habitId: string, day: string) => ticked.has(`${habitId} ${day}`);
 
   const days: ProgressDay[] = [];
   for (let day = from; day <= today; day = addDays(day, 1)) {
@@ -531,18 +551,14 @@ export async function readProgress(
       return {
         id: habit.id,
         name: habit.name,
-        streak: streakOf(ticked.get(habit.id) ?? [], today),
+        streak: streakOfRuns(
+          habitRuns.rows.filter((run) => run.habit === habit.id),
+          today,
+        ),
         doneDays,
         keptDays,
       };
     });
 
-  return {
-    days,
-    checkIns: streakOf(
-      checkInDays.rows.map((row) => row.day),
-      today,
-    ),
-    habits: habitProgress,
-  };
+  return { days, checkIns: streakOfRuns(checkInRuns.rows, today), habits: habitProgress };
 }

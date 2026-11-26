@@ -7,7 +7,7 @@ import type { Profile } from "../../src/client/api.ts";
 import { dayForWritingKey, dayKey } from "../../src/client/days.ts";
 import { Evening, Gratitude, Morning } from "../../src/client/routes/entries.tsx";
 import { Habits } from "../../src/client/routes/habits.tsx";
-import { Today } from "../../src/client/routes/today.tsx";
+import { Day, Today } from "../../src/client/routes/today.tsx";
 import {
   type DayRecord,
   type Habit,
@@ -128,6 +128,7 @@ function open(
         <Routes>
           <Route element={<Outlet context={PROFILE} />}>
             <Route path="/" element={<Today />} />
+            <Route path="/day/:day" element={<Day />} />
             <Route path="/day/:day/morning" element={<Morning />} />
             <Route path="/day/:day/evening" element={<Evening />} />
             <Route path="/day/:day/gratitude" element={<Gratitude />} />
@@ -379,6 +380,23 @@ describe("ticking a habit on the Today page", () => {
       expect((screen.getByLabelText("Walk") as HTMLInputElement).checked).toBe(false),
     );
     expect((screen.getByLabelText("Water") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("on a day too far back takes a tick away only after being asked twice", async () => {
+    const day = addDays(TODAY, -30);
+    server.day = {
+      ...WITH_HABITS,
+      day,
+      canChange: false,
+      habits: WITH_HABITS.habits.map((habit) => ({ ...habit, done: habit.id === "h1" })),
+    };
+    open(`/day/${day}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove this tick" }));
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(sent).toMatchObject([{ method: "DELETE", path: `/api/days/${day}/habits/h1` }]),
+    );
   });
 
   it("takes the tick back even when the day cannot be read again afterwards", async () => {

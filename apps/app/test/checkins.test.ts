@@ -576,8 +576,6 @@ describe("habits", () => {
     expect(await errorCode(future)).toBe("day_not_started");
     const old = await browser.send("PUT", `/api/days/${LONG_AGO}/habits/${walk.id}`);
     expect(await errorCode(old)).toBe("day_closed");
-    const untickOld = await browser.send("DELETE", `/api/days/${LONG_AGO}/habits/${walk.id}`);
-    expect(await errorCode(untickOld)).toBe("day_closed");
 
     const unknown = await browser.send(
       "PUT",
@@ -750,6 +748,23 @@ describe("habits", () => {
     });
     expect(res.status).toBe(409);
     expect(await errorCode(res)).toBe("too_many");
+  });
+
+  it("a tick from long ago cannot be added, but can be taken away on its own", async () => {
+    const browser = await signedIn();
+    const walk = await habitSince(LONG_AGO, "Walk");
+    await h.db
+      .insert(habitChecks)
+      .values({ habitId: walk.id, userId: await userId(), day: LONG_AGO });
+    expect((await day(browser, LONG_AGO)).habits.map((habit) => habit.done)).toEqual([true]);
+
+    const untick = await browser.send("DELETE", `/api/days/${LONG_AGO}/habits/${walk.id}`);
+    expect(untick.status).toBe(200);
+    expect(await h.db.select().from(habitChecks)).toHaveLength(0);
+    // The habit itself, and every other day, is untouched; the old day cannot be ticked again.
+    expect(await h.db.select().from(habits)).toHaveLength(1);
+    const again = await browser.send("PUT", `/api/days/${LONG_AGO}/habits/${walk.id}`);
+    expect(await errorCode(again)).toBe("day_closed");
   });
 
   it("deleted take their history with them", async () => {
@@ -1076,6 +1091,23 @@ describe("streaks and the days behind them", () => {
     expect(week.days.at(-2)).toMatchObject({ habitsDone: 1, habitsKept: 1 });
   });
 
+  it("keeps each habit's streak apart from the others'", async () => {
+    const browser = await signedIn();
+    const walk = await habitSince(addDays(TODAY, -4), "Walk");
+    const stretch = await habitSince(addDays(TODAY, -4), "Stretch");
+    for (const back of [4, 3, 2, 1]) {
+      await browser.send("PUT", `/api/days/${addDays(TODAY, -back)}/habits/${walk.id}`);
+    }
+    // The other habit on some of the same days, with a gap, and done today.
+    for (const back of [4, 3, 1, 0]) {
+      await browser.send("PUT", `/api/days/${addDays(TODAY, -back)}/habits/${stretch.id}`);
+    }
+    expect((await progress(browser, 7)).habits).toMatchObject([
+      { name: "Walk", streak: { current: 4, longest: 4 }, doneDays: 4 },
+      { name: "Stretch", streak: { current: 2, longest: 2 }, doneDays: 4 },
+    ]);
+  });
+
   it("needs a today that could be today, and a range it knows", async () => {
     const browser = await signedIn();
     for (const query of [
@@ -1171,6 +1203,15 @@ describe("what the database itself refuses", () => {
     );
     await refused(h.db.insert(gratitudeEntries).values({ userId: id, day: TODAY, content: "" }));
     await refused(h.db.insert(habits).values({ userId: id, name: "", startedOn: TODAY }));
+    // A tick filed under one person for a habit that is someone else's.
+    const sam = await signedIn(SAM).then(() => userId(SAM));
+    const [theirs] = await h.db
+      .insert(habits)
+      .values({ userId: sam, name: "Sam's", startedOn: TODAY })
+      .returning();
+    if (!theirs) throw new Error("expected a habit");
+    await refused(h.db.insert(habitChecks).values({ habitId: theirs.id, userId: id, day: TODAY }));
+    await h.db.insert(habitChecks).values({ habitId: theirs.id, userId: sam, day: TODAY });
     await refused(
       h.db
         .insert(habits)

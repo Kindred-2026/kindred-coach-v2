@@ -399,6 +399,21 @@ describe("an entry form", () => {
   });
 });
 
+describe("a day too far back to change", () => {
+  it("lets a tick be taken away, and nothing be added", () => {
+    const closed: DayRecord = { ...FULL, day: LONG_AGO, canChange: false };
+    const html = drawHtml(`/day/${LONG_AGO}`, [[dayKey(LONG_AGO), closed]]);
+    // One habit was done that day and one was not: one tick to take away, no box to tick.
+    expect(count(html, "Remove this tick")).toBe(1);
+    expect(count(html, 'type="checkbox"')).toBe(2);
+    expect(count(html, 'disabled=""')).toBe(2);
+    expect(html).toContain("This day can no longer be filled in or changed.");
+    // An open day has no such control: the tick box itself does it.
+    const open = drawHtml(`/day/${YESTERDAY}`, [[dayKey(YESTERDAY), { ...FULL, day: YESTERDAY }]]);
+    expect(open).not.toContain("Remove this tick");
+  });
+});
+
 describe("the habits page", () => {
   it("lists what is kept with its streak, and what was set aside apart from it", () => {
     const shown = draw("/habits", [
