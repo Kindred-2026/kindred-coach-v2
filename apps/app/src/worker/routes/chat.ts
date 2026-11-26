@@ -1,4 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
+import type { Message } from "@kindred/db";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import {
@@ -6,9 +7,8 @@ import {
   DAILY_REPLY_LIMIT,
   MAX_CONVERSATION_MESSAGES,
   MAX_MESSAGE_CHARS,
-  type MessageRole,
 } from "../../shared/chat.ts";
-import { CANNOT_REPLY_MESSAGE } from "../../shared/crisis.ts";
+import { CANNOT_REPLY_MESSAGE, CRISIS_MESSAGE, HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
 import {
   classifyRisk,
   createModelClient,
@@ -18,26 +18,29 @@ import {
   ReplyDeclinedError,
   streamCoachReply,
 } from "../chat/model.ts";
-import { coachSystemPrompt } from "../chat/prompt.ts";
-import { assessRisk } from "../chat/safety.ts";
+import { coachSystemPrompt, type ScreenTurn } from "../chat/prompt.ts";
+import { assessAll } from "../chat/safety.ts";
 import {
   type Answer,
+  coachTurn,
   countMessages,
   deleteConversation,
   findConversation,
+  isWaiting,
   listConversations,
   listMessages,
-  modelWindow,
-  recentTurns,
+  markCleared,
   refundReply,
   reserveReply,
-  storeAnswer,
+  storeCrisisAnswer,
+  storeReply,
   storeUserMessage,
   toChatMessage,
+  turnsBefore,
 } from "../chat/store.ts";
 import { withDb } from "../db.ts";
 import type { AppContext, AppEnv } from "../env.ts";
-import { errorResponse } from "../errors.ts";
+import { errorResponse, logRequestFailure } from "../errors.ts";
 import { describeError, log } from "../log.ts";
 import { requireOnboarded } from "../middleware/require-onboarded.ts";
 
@@ -52,6 +55,9 @@ const newMessage = z.object({
     .string()
     // The database cannot store this character, and it carries no meaning.
     .transform((text) => text.replaceAll("\u0000", ""))
+    // Half of a character pair, as a damaged paste can leave behind. The model provider
+    // rejects text containing one, and would reject it again every time it was asked.
+    .transform((text) => text.replace(/\p{Cs}/gu, String.fromCharCode(0xfffd)))
     .pipe(z.string().trim().min(1).max(MAX_MESSAGE_CHARS)),
   /** Left out for the first message of a new conversation. */
   conversationId: z.uuid().optional(),
@@ -110,6 +116,15 @@ function eventStream(c: AppContext, run: (send: Send) => Promise<void>): Respons
 const notFound = (c: Context) =>
   errorResponse(c, 404, "not_found", "That conversation doesn't exist.");
 
+/** What the safety check made of a conversation's waiting messages. */
+type Cleared =
+  /** Nothing is waiting any more. `rows` is the conversation as it now stands. */
+  | { outcome: "clear"; rows: Message[] }
+  /** The crisis message is the answer. Null if it could not be stored. */
+  | { outcome: "crisis"; message: Message | null }
+  /** At least one message could not be read, so the coach must not be asked. */
+  | { outcome: "unscreened" };
+
 export function chatRoutes(options: ChatOptions) {
   const modelClient = (c: AppContext) => createModelClient(c.env.ANTHROPIC_API_KEY, options.fetch);
 
@@ -118,10 +133,72 @@ export function chatRoutes(options: ChatOptions) {
       c,
       429,
       "daily_limit",
-      `You've reached today's limit of ${DAILY_REPLY_LIMIT} replies. It resets at midnight UTC.`,
+      `You've reached today's limit of ${DAILY_REPLY_LIMIT} replies. It resets at midnight UTC. ${HELPLINES_IN_BRIEF}`,
     );
 
-  /** Tells the person what became of an answer once it has been through the database. */
+  const notScreened = (send: Send) =>
+    send("error", { code: "not_screened", message: CANNOT_REPLY_MESSAGE });
+
+  /**
+   * Shows the crisis message. When it could not be stored (the database failed, or the
+   * conversation was deleted while the message was being checked) it is shown all the
+   * same: a verdict of danger is never answered with an error.
+   */
+  const showCrisis = (send: Send, message: Message | null) =>
+    message === null
+      ? send("error", { code: "crisis_unsaved", message: CRISIS_MESSAGE })
+      : send("reply", { message: toChatMessage(message) });
+
+  /**
+   * Runs the safety check on every message in a conversation that is still waiting for
+   * it, and records the result. The coach may be asked only when this says "clear".
+   *
+   * A message waits when the AI screen could not be reached at the time it was sent.
+   * It is checked here on its own, exactly as a new message would be, however many
+   * messages have been sent since.
+   */
+  async function clearWaiting(
+    c: AppContext,
+    client: ModelClient,
+    conversationId: string,
+  ): Promise<Cleared> {
+    const user = c.var.user;
+    const db = await c.var.db();
+    // Twice at most: the second pass is for a message that arrived during the first.
+    for (let pass = 0; pass < 2; pass++) {
+      const rows = await listMessages(db, user.id, conversationId);
+      const waiting = rows.flatMap((row, index) => (isWaiting(row) ? [{ row, index }] : []));
+      const newest = waiting.at(-1);
+      if (newest === undefined) return { outcome: "clear", rows };
+
+      const check = await assessAll(
+        waiting,
+        (item) => item.row.content,
+        (item, hurry) =>
+          classifyRisk(client, turnsBefore(rows, item.index), item.row.content, hurry),
+      );
+      if (check.outcome === "crisis") {
+        const message = await storeCrisisAnswer(db, {
+          userId: user.id,
+          conversationId,
+          newestChecked: newest.row.id,
+        }).catch((err: unknown) => {
+          logRequestFailure(c, err);
+          return null;
+        });
+        return { outcome: "crisis", message };
+      }
+      await markCleared(
+        db,
+        user.id,
+        check.cleared.map((item) => item.row.id),
+      );
+      if (check.outcome === "unscreened") return { outcome: "unscreened" };
+    }
+    return { outcome: "unscreened" };
+  }
+
+  /** Tells the person what became of a reply once it has been through the database. */
   async function report(send: Send, answer: Answer): Promise<void> {
     if (answer.kind === "superseded") {
       await send("error", {
@@ -137,7 +214,8 @@ export function chatRoutes(options: ChatOptions) {
   /**
    * Asks the coach model for a reply to the conversation as it stands and stores it.
    * Runs after the HTTP response has started, so it opens its own database connection.
-   * Call it only for a conversation whose newest message the safety check has cleared.
+   * `history` and `answering` must come from `coachTurn`, which refuses a conversation
+   * with a message still waiting on the safety check.
    */
   async function writeReply(
     c: AppContext,
@@ -164,11 +242,11 @@ export function chatRoutes(options: ChatOptions) {
         (text) => send("delta", { text }),
       );
       const answer = await withDb(connection, (db) =>
-        storeAnswer(db, {
+        storeReply(db, {
           userId: user.id,
           conversationId: input.conversationId,
           answering: input.answering,
-          answer: { role: "assistant", reply },
+          reply,
         }),
       );
       // Only a reply that was actually stored counts against the day's allowance.
@@ -186,11 +264,15 @@ export function chatRoutes(options: ChatOptions) {
       await report(send, answer);
     } catch (err) {
       await refund();
+      // Whatever went wrong, no reply is coming, so the helplines go with the news. The
+      // AI screen can miss things, and the coach's own instructions cannot help here.
       if (err instanceof ReplyDeclinedError) {
-        log.warn("chat.reply_declined", { requestId: c.var.requestId, userId: user.id });
+        // Without the person's id: that the model refused what someone wrote says
+        // something about what they wrote.
+        log.warn("chat.reply_declined", { requestId: c.var.requestId });
         await send("error", {
           code: "declined",
-          message: "Kindred couldn't answer that one. Try putting it another way.",
+          message: `Kindred couldn't answer that one. Try putting it another way. ${HELPLINES_IN_BRIEF}`,
         });
         return;
       }
@@ -202,7 +284,7 @@ export function chatRoutes(options: ChatOptions) {
       });
       await send("error", {
         code: "reply_failed",
-        message: "Kindred couldn't reply just now. Your message is saved. Try again in a moment.",
+        message: `Kindred couldn't reply just now. Your message is saved. Try again in a moment. ${HELPLINES_IN_BRIEF}`,
       });
     }
   }
@@ -268,7 +350,7 @@ export function chatRoutes(options: ChatOptions) {
               c,
               400,
               "invalid_request",
-              `Write a message of up to ${MAX_MESSAGE_CHARS} characters.`,
+              `Write a message of up to ${MAX_MESSAGE_CHARS} characters. ${HELPLINES_IN_BRIEF}`,
             );
           }
         }),
@@ -287,31 +369,74 @@ export function chatRoutes(options: ChatOptions) {
           const existingId = existing?.id ?? null;
 
           // Safety comes first: before the daily limit, and before anything else that
-          // could turn the message away. Nothing is shown to the coach until it passes.
+          // could turn the message away. The check covers the new message and any
+          // earlier one in the conversation that is still waiting for it, each judged
+          // on its own. Nothing is shown to the coach until all of them have passed.
           const client = modelClient(c);
-          const recent = existingId === null ? [] : await recentTurns(db, user.id, existingId);
-          const risk = await assessRisk(content, () => classifyRisk(client, recent, content));
+          const rows = existingId === null ? [] : await listMessages(db, user.id, existingId);
+          interface Checked {
+            /** Null for the new message, which is not stored yet. */
+            id: string | null;
+            text: string;
+            recent: ScreenTurn[];
+          }
+          const toCheck: Checked[] = [
+            ...rows.flatMap((row, index) =>
+              isWaiting(row)
+                ? [{ id: row.id, text: row.content, recent: turnsBefore(rows, index) }]
+                : [],
+            ),
+            { id: null, text: content, recent: turnsBefore(rows, rows.length) },
+          ];
+          const check = await assessAll(
+            toCheck,
+            (item) => item.text,
+            (item, hurry) => classifyRisk(client, item.recent, item.text, hurry),
+          );
 
-          if (risk.outcome !== "clear") {
-            const crisis = risk.outcome === "crisis";
-            const stored = await storeUserMessage(db, {
-              userId: user.id,
-              conversationId: existingId,
-              content,
-              crisis,
-            });
-            // Neither outcome is written to the logs. Cloudflare stores each log line
-            // with the request it came from, which would tie it to a person.
+          // Neither a crisis message nor an unread message is written to the logs.
+          // Cloudflare stores each log line with the request it came from, which would
+          // tie it to a person.
+          if (check.outcome === "crisis") {
+            let stored: Awaited<ReturnType<typeof storeUserMessage>>;
+            try {
+              stored = await storeUserMessage(db, {
+                userId: user.id,
+                conversationId: existingId,
+                content,
+                check: "crisis",
+              });
+            } catch (err) {
+              logRequestFailure(c, err);
+              return eventStream(c, (send) => showCrisis(send, null));
+            }
             return eventStream(c, async (send) => {
               await send("accepted", {
                 conversationId: stored.conversationId,
                 message: toChatMessage(stored.userMessage),
               });
-              if (stored.crisisMessage) {
-                await send("reply", { message: toChatMessage(stored.crisisMessage) });
-              } else {
-                await send("error", { code: "not_screened", message: CANNOT_REPLY_MESSAGE });
-              }
+              await showCrisis(send, stored.crisisMessage);
+            });
+          }
+
+          await markCleared(
+            db,
+            user.id,
+            check.cleared.flatMap((item) => (item.id === null ? [] : [item.id])),
+          );
+          if (check.outcome === "unscreened") {
+            const stored = await storeUserMessage(db, {
+              userId: user.id,
+              conversationId: existingId,
+              content,
+              check: check.cleared.some((item) => item.id === null) ? "clear" : "waiting",
+            });
+            return eventStream(c, async (send) => {
+              await send("accepted", {
+                conversationId: stored.conversationId,
+                message: toChatMessage(stored.userMessage),
+              });
+              await notScreened(send);
             });
           }
 
@@ -323,46 +448,70 @@ export function chatRoutes(options: ChatOptions) {
               c,
               409,
               "conversation_full",
-              "This conversation has reached its limit. Start a new one to keep going.",
+              `This conversation has reached its limit. Start a new one to keep going. ${HELPLINES_IN_BRIEF}`,
             );
           }
           const reservedOn = await reserveReply(db, user.id);
           if (reservedOn === null) return dailyLimit(c);
 
           let stored: Awaited<ReturnType<typeof storeUserMessage>>;
-          let history: ModelMessage[];
+          let cleared: Cleared;
           try {
             stored = await storeUserMessage(db, {
               userId: user.id,
               conversationId: existingId,
               content,
-              crisis: false,
+              check: "clear",
             });
-            history = modelWindow(await listMessages(db, user.id, stored.conversationId));
+            // Read the conversation again now that the message is in it. Another tab may
+            // have added a message that is still waiting on the check; if so it is
+            // checked here, before the coach is shown any of it.
+            cleared = await clearWaiting(c, client, stored.conversationId);
           } catch (err) {
             await refundReply(db, user.id, reservedOn).catch(() => undefined);
             throw err;
           }
           const { conversationId: storedIn, userMessage } = stored;
+          const accepted = (send: Send) =>
+            send("accepted", { conversationId: storedIn, message: toChatMessage(userMessage) });
+
+          const turn = cleared.outcome === "clear" ? coachTurn(cleared.rows) : null;
+          if (turn?.kind !== "ask") {
+            await refundReply(db, user.id, reservedOn).catch(() => undefined);
+            return eventStream(c, async (send) => {
+              await accepted(send);
+              if (cleared.outcome === "crisis") await showCrisis(send, cleared.message);
+              else if (turn?.kind !== "answered") await notScreened(send);
+              else if (turn.by !== null) {
+                // Another tab's message was answered in the moment between storing this
+                // one and reading the conversation back. That answer, most likely the
+                // crisis message, is the newest thing in the conversation: show it.
+                await send("reply", { message: toChatMessage(turn.by) });
+              } else {
+                // Cleared, and then deleted in another tab: there is nothing to answer.
+                await send("error", {
+                  code: "conversation_deleted",
+                  message: `That conversation was deleted before Kindred could reply. ${HELPLINES_IN_BRIEF}`,
+                });
+              }
+            });
+          }
 
           return eventStream(c, async (send) => {
-            await send("accepted", {
-              conversationId: storedIn,
-              message: toChatMessage(userMessage),
-            });
+            await accepted(send);
             await writeReply(c, send, {
               client,
               conversationId: storedIn,
-              answering: userMessage.id,
-              history,
+              answering: turn.answering.id,
+              history: turn.history,
               reservedOn,
             });
           });
         },
       )
 
-      // Ask again for a reply to a message that never got one (the model was down,
-      // or the page was closed before it finished). Also a stream of events.
+      // Ask again for a reply to a message that never got one (the AI screen or the
+      // coach was down, or the page was closed before it finished). Also a stream of events.
       .post(
         "/conversations/:id/reply",
         zValidator("param", conversationParam, (result, c) => {
@@ -374,47 +523,30 @@ export function chatRoutes(options: ChatOptions) {
           const { id } = c.req.valid("param");
           if (!(await findConversation(db, user.id, id))) return notFound(c);
 
-          const rows = await listMessages(db, user.id, id);
-          const waiting = rows.at(-1);
-          if (waiting?.role !== "user") {
-            return errorResponse(c, 409, "already_answered", "That message already has a reply.");
-          }
-
-          // The message may never have been read by the AI screen (that is one reason
-          // it can be waiting), so it goes through the whole safety check again.
+          // Every message the check has not finished with goes through it now: that is
+          // one reason a message can be waiting for its reply.
           const client = modelClient(c);
-          const recent = rows
-            .slice(0, -1)
-            .slice(-6)
-            .map((row) => ({ role: row.role as MessageRole, content: row.content }));
-          const risk = await assessRisk(waiting.content, () =>
-            classifyRisk(client, recent, waiting.content),
-          );
-          if (risk.outcome === "crisis") {
-            const answer = await storeAnswer(db, {
-              userId: user.id,
-              conversationId: id,
-              answering: waiting.id,
-              answer: { role: "crisis_support" },
-            });
-            return eventStream(c, (send) => report(send, answer));
+          const cleared = await clearWaiting(c, client, id);
+          if (cleared.outcome === "crisis") {
+            return eventStream(c, (send) => showCrisis(send, cleared.message));
           }
-          if (risk.outcome === "unscreened") {
-            return eventStream(c, (send) =>
-              send("error", { code: "not_screened", message: CANNOT_REPLY_MESSAGE }),
-            );
+          if (cleared.outcome === "unscreened") return eventStream(c, notScreened);
+
+          const turn = coachTurn(cleared.rows);
+          if (turn.kind === "waiting") return eventStream(c, notScreened);
+          if (turn.kind === "answered") {
+            return errorResponse(c, 409, "already_answered", "That message already has a reply.");
           }
 
           const reservedOn = await reserveReply(db, user.id);
           if (reservedOn === null) return dailyLimit(c);
 
-          const history = modelWindow(rows);
           return eventStream(c, (send) =>
             writeReply(c, send, {
               client,
               conversationId: id,
-              answering: waiting.id,
-              history,
+              answering: turn.answering.id,
+              history: turn.history,
               reservedOn,
             }),
           );

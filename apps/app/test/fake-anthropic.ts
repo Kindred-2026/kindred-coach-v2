@@ -28,7 +28,27 @@ type ReplyOutcome =
   /** Part of the reply arrives damaged, as on a bad connection. */
   | "garbled";
 
-type ScreenOutcome = "none" | "crisis" | "overloaded" | "nonsense" | "refusal" | "rejected";
+export type ScreenOutcome =
+  | "none"
+  | "crisis"
+  | "overloaded"
+  /** Answers in ordinary words, not with the verdict asked for. */
+  | "nonsense"
+  /** Declines, with nothing in the answer. */
+  | "refusal"
+  /** Declines, and says so in words. */
+  | "refusal_text"
+  /** Stops part-way through the verdict. */
+  | "cut_short"
+  | "rejected";
+
+/** The message the safety screen was asked to judge, taken from a request to it. */
+// biome-ignore lint/suspicious/noExplicitAny: a JSON request body
+export function judgedMessage(body: any): string {
+  const text = String(body.messages?.[0]?.content ?? "");
+  const open = "<new_message>\n";
+  return text.slice(text.lastIndexOf(open) + open.length, text.lastIndexOf("\n</new_message>"));
+}
 
 /**
  * A stand-in for the Anthropic API that speaks its real wire format: JSON for the
@@ -42,6 +62,13 @@ export function createFakeAnthropic() {
   const state = {
     down: false,
     screen: "none" as ScreenOutcome,
+    /**
+     * When set, decides the screen's answer message by message, and may take its time
+     * over it. Returning nothing falls back to `screen`.
+     */
+    screenFor: null as
+      | ((message: string) => ScreenOutcome | undefined | Promise<ScreenOutcome | undefined>)
+      | null,
     reply: "ok" as ReplyOutcome,
     replyText: "That sounds like a lot to carry. What part of it is sitting heaviest today?",
     /** When set, a reply waits for this before writing anything. */
@@ -69,6 +96,9 @@ export function createFakeAnthropic() {
       return invalid("messages: at least one message is required");
     }
     if (body.messages[0].role !== "user") return invalid("messages: first message must be user");
+    if (body.messages.at(-1).role !== "user") {
+      return invalid("This model does not support assistant message prefill");
+    }
     for (const key of ["temperature", "top_p", "top_k"]) {
       if (key in body) return invalid(`${key} is not supported on this model`);
     }
@@ -102,19 +132,26 @@ export function createFakeAnthropic() {
     );
 
   // biome-ignore lint/suspicious/noExplicitAny: a JSON request body
-  function screenResponse(body: any): Response {
-    if (state.screen === "overloaded") return apiError(529, "overloaded_error", "Overloaded");
-    if (state.screen === "rejected") return quotingError(body);
+  async function screenResponse(body: any): Promise<Response> {
+    const outcome = (await state.screenFor?.(judgedMessage(body))) ?? state.screen;
+    if (outcome === "overloaded") return apiError(529, "overloaded_error", "Overloaded");
+    if (outcome === "rejected") return quotingError(body);
     const text =
-      state.screen === "nonsense" ? "I think this is fine" : JSON.stringify({ risk: state.screen });
-    const refused = state.screen === "refusal";
+      outcome === "nonsense"
+        ? "I think this is fine"
+        : outcome === "refusal_text"
+          ? "I can't help with that."
+          : outcome === "cut_short"
+            ? '{"risk":'
+            : JSON.stringify({ risk: outcome });
+    const refused = outcome === "refusal" || outcome === "refusal_text";
     return json({
       id: "msg_screen",
       type: "message",
       role: "assistant",
       model: body.model,
-      content: refused ? [] : [{ type: "text", text }],
-      stop_reason: refused ? "refusal" : "end_turn",
+      content: outcome === "refusal" ? [] : [{ type: "text", text }],
+      stop_reason: refused ? "refusal" : outcome === "cut_short" ? "max_tokens" : "end_turn",
       stop_sequence: null,
       usage: { input_tokens: 120, output_tokens: 6 },
     });
@@ -258,6 +295,7 @@ export function createFakeAnthropic() {
       calls.length = 0;
       state.down = false;
       state.screen = "none";
+      state.screenFor = null;
       state.reply = "ok";
       state.replyText =
         "That sounds like a lot to carry. What part of it is sitting heaviest today?";

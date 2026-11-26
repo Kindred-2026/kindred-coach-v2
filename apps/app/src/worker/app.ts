@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { type AuthOptions, createAuth } from "./auth/index.ts";
 import { dbMiddleware } from "./db.ts";
 import type { AppEnv } from "./env.ts";
-import { errorResponse } from "./errors.ts";
-import { describeError, log } from "./log.ts";
+import { errorResponse, logRequestFailure } from "./errors.ts";
 import { requestContext } from "./middleware/request-context.ts";
 import { sameOriginOnly } from "./middleware/same-origin.ts";
 import { accountRoutes } from "./routes/account.ts";
@@ -54,12 +54,12 @@ export function createApp(options: AppOptions = {}) {
   app.notFound((c) => errorResponse(c, 404, "not_found", "Not found."));
 
   app.onError((err, c) => {
-    log.error("request.failed", {
-      requestId: c.var.requestId,
-      method: c.req.method,
-      path: c.req.path,
-      ...describeError(err),
-    });
+    // A request the framework itself could not read, such as a body that is not JSON.
+    // That is the sender's mistake, not a fault of ours.
+    if (err instanceof HTTPException && err.status < 500) {
+      return errorResponse(c, err.status, "invalid_request", "That request could not be read.");
+    }
+    logRequestFailure(c, err);
     return errorResponse(c, 500, "internal_error", "Something went wrong on our side.");
   });
 

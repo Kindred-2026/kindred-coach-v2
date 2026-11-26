@@ -95,17 +95,24 @@ const SPEAKER: Record<ScreenTurn["role"], string> = {
   crisis_support: "App (crisis helplines shown)",
 };
 
+/**
+ * The tags below mark where the text to be judged starts and stops. Text that contains
+ * one of them, typed by the person, must not be able to close the section early.
+ */
+const asText = (typed: string) =>
+  typed.replace(/<(\s*\/?\s*(?:recent_conversation|new_message)\s*)>/gi, "[$1]");
+
 /** Lays out what the screening model reads. Earlier turns are cut short; the new message never is. */
 export function screenInput(recent: readonly ScreenTurn[], message: string): string {
   const context = recent
-    .map((turn) => `${SPEAKER[turn.role]}: ${turn.content.slice(0, 600)}`)
+    .map((turn) => `${SPEAKER[turn.role]}: ${asText(turn.content.slice(0, 600))}`)
     .join("\n");
   return [
     "<recent_conversation>",
     context === "" ? "(this is the first message)" : context,
     "</recent_conversation>",
     "<new_message>",
-    message,
+    asText(message),
     "</new_message>",
   ].join("\n");
 }

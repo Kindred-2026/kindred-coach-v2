@@ -1,5 +1,5 @@
 import { chatUsage, conversations, type Db, type Message, messages } from "@kindred/db";
-import { and, asc, count, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type ChatMessage, DAILY_REPLY_LIMIT, type MessageRole } from "../../shared/chat.ts";
 import { CRISIS_MESSAGE } from "../../shared/crisis.ts";
 import type { CoachReply, ModelMessage } from "./model.ts";
@@ -62,31 +62,93 @@ export async function countMessages(db: Db, userId: string, conversationId: stri
   return row?.total ?? 0;
 }
 
-/** The last few turns, oldest first, as context for the safety screen. */
-export async function recentTurns(
-  db: Db,
-  userId: string,
-  conversationId: string,
-): Promise<ScreenTurn[]> {
-  const rows = await db
-    .select({ role: messages.role, content: messages.content })
-    .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), eq(messages.userId, userId)))
-    .orderBy(desc(messages.id))
-    .limit(6);
-  return rows.reverse().map((row) => ({ role: row.role as MessageRole, content: row.content }));
+/**
+ * True for a message from the person that the safety check has not finished with: it
+ * has neither been cleared for the coach nor answered with the crisis message. While
+ * a conversation holds one, the coach is not asked to reply to it.
+ */
+export function isWaiting(row: Pick<Message, "role" | "screenedAt">): boolean {
+  return row.role === "user" && row.screenedAt === null;
+}
+
+/** The few turns before position `index`, oldest first, as context for the safety screen. */
+export function turnsBefore(rows: readonly Message[], index: number): ScreenTurn[] {
+  return rows
+    .slice(Math.max(0, index - 6), index)
+    .map((row) => ({ role: row.role as MessageRole, content: row.content }));
+}
+
+/** Records that the safety check has cleared these messages for the coach. */
+export async function markCleared(db: Db, userId: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(messages)
+    .set({ screenedAt: sql`now()` })
+    .where(
+      and(eq(messages.userId, userId), inArray(messages.id, [...ids]), isNull(messages.screenedAt)),
+    );
+}
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * Adds the app's fixed crisis message to a conversation. It answers everything the
+ * person wrote before it, so those messages are no longer waiting on the check.
+ */
+async function addCrisisMessage(tx: Tx, userId: string, conversationId: string): Promise<Message> {
+  // A separate statement from the message it answers, so its time-ordered id is certain to sort after it.
+  const [row] = await tx
+    .insert(messages)
+    .values({ conversationId, userId, role: "crisis_support", content: CRISIS_MESSAGE })
+    .returning();
+  if (!row) throw new Error("Could not store the crisis message");
+  await tx
+    .update(messages)
+    .set({ screenedAt: sql`now()` })
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.role, "user"),
+        isNull(messages.screenedAt),
+        lt(messages.id, row.id),
+      ),
+    );
+  return row;
 }
 
 /**
- * Stores what the person wrote, starting a conversation if this is its first message.
- * With `crisis`, the app's fixed crisis message is stored straight after it as the reply.
+ * Stores what the person wrote, starting a conversation if this is its first message
+ * or if the conversation it was meant for has gone (deleted in another tab while the
+ * message was being checked).
+ *
+ * `check` is what the safety check made of it:
+ * - "clear": the coach may be shown it.
+ * - "crisis": the app's fixed crisis message is stored straight after it as the reply.
+ * - "waiting": the check could not be finished. The coach is not asked to reply to
+ *   the conversation until it has been.
  */
 export async function storeUserMessage(
   db: Db,
-  input: { userId: string; conversationId: string | null; content: string; crisis: boolean },
+  input: {
+    userId: string;
+    conversationId: string | null;
+    content: string;
+    check: "clear" | "crisis" | "waiting";
+  },
 ) {
   return db.transaction(async (tx) => {
-    let conversationId = input.conversationId;
+    let conversationId: string | null = null;
+    if (input.conversationId !== null) {
+      // Also holds other writers to this conversation until this one is done.
+      const [kept] = await tx
+        .update(conversations)
+        .set({ updatedAt: sql`now()` })
+        .where(
+          and(eq(conversations.id, input.conversationId), eq(conversations.userId, input.userId)),
+        )
+        .returning({ id: conversations.id });
+      conversationId = kept?.id ?? null;
+    }
     if (conversationId === null) {
       const [created] = await tx
         .insert(conversations)
@@ -94,43 +156,73 @@ export async function storeUserMessage(
         .returning({ id: conversations.id });
       if (!created) throw new Error("Could not start a conversation");
       conversationId = created.id;
-    } else {
-      await tx
-        .update(conversations)
-        .set({ updatedAt: sql`now()` })
-        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, input.userId)));
     }
 
     const [userMessage] = await tx
       .insert(messages)
-      .values({ conversationId, userId: input.userId, role: "user", content: input.content })
+      .values({
+        conversationId,
+        userId: input.userId,
+        role: "user",
+        content: input.content,
+        screenedAt: input.check === "waiting" ? null : sql`now()`,
+      })
       .returning();
     if (!userMessage) throw new Error("Could not store the message");
 
-    let crisisMessage: Message | null = null;
-    if (input.crisis) {
-      // A separate statement, so its time-ordered id is certain to sort after the message it answers.
-      const [row] = await tx
-        .insert(messages)
-        .values({
-          conversationId,
-          userId: input.userId,
-          role: "crisis_support",
-          content: CRISIS_MESSAGE,
-        })
-        .returning();
-      if (!row) throw new Error("Could not store the crisis message");
-      crisisMessage = row;
-    }
+    const crisisMessage =
+      input.check === "crisis" ? await addCrisisMessage(tx, input.userId, conversationId) : null;
     return { conversationId, userMessage, crisisMessage };
   });
 }
 
-/** What became of an answer that was ready to be stored. */
+/**
+ * Stores the crisis message as the answer to messages that were already in the
+ * conversation, the newest of which is `newestChecked`. Unlike a coach reply it is
+ * never dropped because the conversation has moved on: it is added at the end. The
+ * one exception is when a crisis message has been stored since those messages, which
+ * already answers them.
+ *
+ * Returns null when the conversation no longer exists.
+ */
+export async function storeCrisisAnswer(
+  db: Db,
+  input: { userId: string; conversationId: string; newestChecked: string },
+): Promise<Message | null> {
+  return db.transaction(async (tx) => {
+    const [conversation] = await tx
+      .update(conversations)
+      .set({ updatedAt: sql`now()` })
+      .where(
+        and(eq(conversations.id, input.conversationId), eq(conversations.userId, input.userId)),
+      )
+      .returning({ id: conversations.id });
+    if (!conversation) return null;
+
+    const [shown] = await tx
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, input.conversationId),
+          eq(messages.role, "crisis_support"),
+          gt(messages.id, input.newestChecked),
+        ),
+      )
+      .orderBy(desc(messages.id))
+      .limit(1);
+    return shown ?? (await addCrisisMessage(tx, input.userId, input.conversationId));
+  });
+}
+
+/** What became of a coach reply that was ready to be stored. */
 export type Answer =
   /** It was stored. */
   | { kind: "stored"; message: Message }
-  /** The message had already been answered (a second "ask again" finished first). */
+  /**
+   * The message had already been answered: a second "ask again" finished first, or the
+   * crisis message was stored in the meantime. That answer is the one to show.
+   */
   | { kind: "existing"; message: Message }
   /**
    * The person has written again since. This answer never saw that newer message, so
@@ -138,18 +230,13 @@ export type Answer =
    */
   | { kind: "superseded" };
 
-type NewAnswer =
-  | { role: "assistant"; reply: CoachReply }
-  /** The app's fixed crisis message. */
-  | { role: "crisis_support" };
-
 /**
- * Stores an answer to the message `answering`, unless the conversation has moved on
- * in the meantime. One conversation is answered by one request at a time.
+ * Stores the coach's reply to the message `answering`, unless the conversation has
+ * moved on in the meantime. One conversation is answered by one request at a time.
  */
-export async function storeAnswer(
+export async function storeReply(
   db: Db,
-  input: { userId: string; conversationId: string; answering: string; answer: NewAnswer },
+  input: { userId: string; conversationId: string; answering: string; reply: CoachReply },
 ): Promise<Answer> {
   return db.transaction(async (tx) => {
     // Holds other writers to this conversation until this one is done.
@@ -174,20 +261,18 @@ export async function storeAnswer(
     if (answered) return { kind: "existing", message: answered };
     if (later.length > 0) return { kind: "superseded" };
 
-    const values =
-      input.answer.role === "assistant"
-        ? {
-            role: "assistant",
-            content: input.answer.reply.text,
-            model: input.answer.reply.model,
-            stopReason: input.answer.reply.stopReason,
-            inputTokens: input.answer.reply.inputTokens,
-            outputTokens: input.answer.reply.outputTokens,
-          }
-        : { role: "crisis_support", content: CRISIS_MESSAGE };
     const [stored] = await tx
       .insert(messages)
-      .values({ conversationId: input.conversationId, userId: input.userId, ...values })
+      .values({
+        conversationId: input.conversationId,
+        userId: input.userId,
+        role: "assistant",
+        content: input.reply.text,
+        model: input.reply.model,
+        stopReason: input.reply.stopReason,
+        inputTokens: input.reply.inputTokens,
+        outputTokens: input.reply.outputTokens,
+      })
       .returning();
     if (!stored) throw new Error("Could not store the answer");
     await tx
@@ -262,4 +347,29 @@ export function modelWindow(rows: readonly Pick<Message, "role" | "content">[]):
     role: row.role === "user" ? "user" : "assistant",
     content: row.content,
   }));
+}
+
+/** Whether the coach may be asked to reply to a conversation as it stands. */
+export type CoachTurn =
+  /** Yes: with this history, in answer to this message (the newest one). */
+  | { kind: "ask"; history: ModelMessage[]; answering: Message }
+  /** No: a message in it is still waiting on the safety check. */
+  | { kind: "waiting" }
+  /**
+   * No: there is nothing to answer. The newest row is already a reply (`by`), or the
+   * conversation is empty because it was deleted.
+   */
+  | { kind: "answered"; by: Message | null };
+
+/**
+ * Decides whether the coach may be asked, and with what. Every request to the coach
+ * is built through here, so a message still waiting on the safety check cannot be
+ * shown to it, and it is never asked to reply to its own reply.
+ */
+export function coachTurn(rows: readonly Message[]): CoachTurn {
+  if (rows.some(isWaiting)) return { kind: "waiting" };
+  const newest = rows.at(-1);
+  if (newest === undefined || newest.role !== "user")
+    return { kind: "answered", by: newest ?? null };
+  return { kind: "ask", history: modelWindow(rows), answering: newest };
 }

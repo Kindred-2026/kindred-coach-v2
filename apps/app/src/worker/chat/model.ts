@@ -48,19 +48,33 @@ export function describeModelError(err: unknown): { errorName: string; status: n
 
 const Assessment = z.object({ risk: z.enum(["none", "crisis"]) });
 
-export type ScreenVerdict = "crisis" | "none" | "unavailable";
+export type ScreenVerdict =
+  | "crisis"
+  | "none"
+  /** No answer arrived: the model could not be reached. Asking again later may work. */
+  | "unavailable"
+  /**
+   * An answer arrived with no verdict in it: the model refused the message, or wrote
+   * something other than the verdict asked for. Asking again would get the same.
+   */
+  | "undecided";
 
 /**
  * Asks the small model whether the new message suggests someone is in danger.
- * Never throws: any failure is "unavailable", and the caller decides what that means.
+ * Never throws: the caller decides what a failure means.
+ *
+ * With `hurry`, it is asked once and given less time. That is for a message with
+ * worrying words in it, where the fallback is the crisis message and the person
+ * should not be left looking at nothing while the model is slow.
  */
 export async function classifyRisk(
   client: ModelClient,
   recent: readonly ScreenTurn[],
   message: string,
+  hurry = false,
 ): Promise<ScreenVerdict> {
   try {
-    const response = await client.messages.parse(
+    const response = await client.messages.create(
       {
         model: SCREEN_MODEL,
         max_tokens: 256,
@@ -72,17 +86,31 @@ export async function classifyRisk(
         inference_geo: INFERENCE_GEO,
       },
       // The person is waiting on this before the coach even starts.
-      { timeout: 8_000, maxRetries: 1 },
+      hurry ? { timeout: 5_000, maxRetries: 0 } : { timeout: 8_000, maxRetries: 1 },
     );
-    const risk = response.stop_reason === "end_turn" ? response.parsed_output?.risk : undefined;
-    if (risk === undefined) {
-      log.error("chat.screen_unavailable", { reason: response.stop_reason ?? "no_answer" });
-      return "unavailable";
-    }
-    return risk;
+    // From here on an answer has arrived, so nothing below may end in "unavailable":
+    // that would leave the message waiting, to get the same answer every time it is
+    // asked about again. Nor is it written to the logs: the crisis message follows
+    // an answer with no verdict, and nothing in the logs may say so.
+    return verdictIn(response);
   } catch (err) {
     log.error("chat.screen_unavailable", describeModelError(err));
     return "unavailable";
+  }
+}
+
+/** The verdict in the screening model's answer, if it gave one. */
+function verdictIn(response: Anthropic.Message): "crisis" | "none" | "undecided" {
+  // A refusal can still carry text, and a reply cut short can carry half an answer.
+  if (response.stop_reason !== "end_turn") return "undecided";
+  const text = response.content
+    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+    .join("");
+  try {
+    const answer = Assessment.safeParse(JSON.parse(text));
+    return answer.success ? answer.data.risk : "undecided";
+  } catch {
+    return "undecided";
   }
 }
 

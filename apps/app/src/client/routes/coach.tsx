@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type ChatEvent, type ChatMessage, MAX_MESSAGE_CHARS } from "../../shared/chat.ts";
+import {
+  type ChatProblem,
+  crisisForUnsendable,
+  overLimitBy,
+  problemFromEvent,
+  problemFromFailure,
+} from "../../shared/chat-problem.ts";
+import { HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
 import {
   ApiError,
   type ConversationSummary,
@@ -9,6 +17,7 @@ import {
   listConversations,
   retryChatReply,
   sendChatMessage,
+  signInUrl,
 } from "../api.ts";
 import { AlwaysThere, CrisisSupport } from "../components/crisis-support.tsx";
 
@@ -23,6 +32,33 @@ interface Turn {
   /** What the person just sent, until the server confirms it is stored. */
   outgoing: string | null;
   reply: string;
+}
+
+/*
+ * Signing in again, or reloading to agree to new terms, leaves the page. What was in
+ * the message box is kept in this tab for the way back, and removed once it is read.
+ */
+const KEPT_DRAFT = "kindred.draft";
+function keptDraft(): string {
+  try {
+    return sessionStorage.getItem(KEPT_DRAFT) ?? "";
+  } catch {
+    return "";
+  }
+}
+function keepDraft(draft: string): void {
+  try {
+    if (draft.trim() !== "") sessionStorage.setItem(KEPT_DRAFT, draft);
+  } catch {
+    // Storage can be switched off. The draft is then lost, as it was before.
+  }
+}
+function forgetKeptDraft(): void {
+  try {
+    sessionStorage.removeItem(KEPT_DRAFT);
+  } catch {
+    // Nothing to forget.
+  }
 }
 
 /**
@@ -46,9 +82,10 @@ export function Coach() {
   });
   const messages = activeId === null ? [] : (thread.data ?? []);
 
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(keptDraft);
+  useEffect(forgetKeptDraft, []);
   const [turn, setTurn] = useState<Turn | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<ChatProblem | null>(null);
   const busy = turn !== null;
 
   const append = (id: string, message: ChatMessage) =>
@@ -84,11 +121,19 @@ export function Coach() {
           if (event.data.code === "superseded" && id !== null) {
             await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
           } else {
-            setProblem(event.data.message);
+            // If the message itself was not saved, give the words back.
+            if (!stored && outgoing !== null) {
+              setDraft((typed) => (typed === "" ? outgoing : typed));
+            }
+            setProblem(problemFromEvent(event.data.code, event.data.message));
           }
         }
       }
-      if (!finished) setProblem("The reply was interrupted. You can ask for it again.");
+      if (!finished) {
+        setProblem(
+          problemFromEvent("interrupted", "The reply was interrupted. You can ask for it again."),
+        );
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === "already_answered" && id !== null) {
         // The reply arrived after all (for example it finished after the page was closed).
@@ -98,9 +143,12 @@ export function Coach() {
         // Unless they have already started on something else.
         if (!stored && outgoing !== null) setDraft((typed) => (typed === "" ? outgoing : typed));
         setProblem(
-          err instanceof ApiError
-            ? err.message
-            : "We couldn't reach Kindred Coach. Check your connection and try again.",
+          problemFromFailure(
+            err instanceof ApiError
+              ? { status: err.status, code: err.code, message: err.message }
+              : { status: null, code: null, message: null },
+            stored ? null : outgoing,
+          ),
         );
       }
     } finally {
@@ -109,9 +157,13 @@ export function Coach() {
     }
   }
 
+  const tooLongBy = overLimitBy(draft);
+  // A draft that is too long is never sent, so the server never judges it.
+  const unsendableCrisis = useMemo(() => crisisForUnsendable(draft), [draft]);
+
   function send() {
     const content = draft.trim();
-    if (content === "" || busy) return;
+    if (content === "" || busy || tooLongBy > 0) return;
     setDraft("");
     void follow(sendChatMessage(content, activeId), content);
   }
@@ -135,9 +187,12 @@ export function Coach() {
   // helplines off the screen.
   if (list.isPending || (activeId !== null && thread.isPending)) {
     return (
-      <p role="status" className="text-stone-500">
-        Loading…
-      </p>
+      <div>
+        <p role="status" className="text-stone-500">
+          Loading…
+        </p>
+        <AlwaysThere />
+      </div>
     );
   }
   if (list.data === undefined || (activeId !== null && thread.data === undefined)) {
@@ -157,6 +212,7 @@ export function Coach() {
         >
           Try again
         </button>
+        <AlwaysThere />
       </div>
     );
   }
@@ -212,9 +268,34 @@ export function Coach() {
       )}
 
       {problem !== null && (
-        <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-400">
-          {problem}
-        </p>
+        <div role="alert" className="mt-4 space-y-3">
+          {problem.crisis !== null && <CrisisSupport text={problem.crisis} />}
+          <p className="text-sm text-red-700 dark:text-red-400">
+            {problem.text}{" "}
+            {problem.fix === "sign_in" && (
+              <a href={signInUrl()} className="underline" onClick={() => keepDraft(draft)}>
+                Sign in again
+              </a>
+            )}
+            {problem.fix === "reload" && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  keepDraft(draft);
+                  window.location.reload();
+                }}
+              >
+                Reload
+              </button>
+            )}
+          </p>
+          {problem.fix !== null && draft.trim() !== "" && (
+            <p className="text-sm">What you have written will still be in the box afterwards.</p>
+          )}
+          {/* No reply is coming, so the two numbers anyone can use go with the news. */}
+          {problem.helplines && <p className="text-sm">{HELPLINES_IN_BRIEF}</p>}
+        </div>
       )}
       {unanswered && activeId !== null && (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
@@ -258,18 +339,36 @@ export function Coach() {
               }
             }}
             rows={2}
-            maxLength={MAX_MESSAGE_CHARS}
+            // No `maxLength`: it would cut a long paste short without a word, and the
+            // part cut off would never be sent or checked.
+            aria-invalid={tooLongBy > 0}
+            aria-describedby={tooLongBy > 0 ? `${inputId}-too-long` : undefined}
             placeholder="Write a message"
             className="min-h-12 flex-1 resize-y rounded-lg border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 dark:bg-stone-900"
           />
           <button
             type="submit"
-            disabled={busy || draft.trim() === ""}
+            disabled={busy || draft.trim() === "" || tooLongBy > 0}
             className="rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong disabled:opacity-60"
           >
             {busy ? "Sending…" : "Send"}
           </button>
         </div>
+        {tooLongBy > 0 && (
+          <div id={`${inputId}-too-long`} className="mt-2 text-sm text-red-700 dark:text-red-400">
+            {/* The sentence that is announced does not change as the person types. */}
+            <p role="status">
+              That is over the limit of {MAX_MESSAGE_CHARS.toLocaleString("en-CA")} characters, so
+              it has not been sent. Nothing has been cut off. Shorten it, or send it in parts.
+            </p>
+            <p>{tooLongBy.toLocaleString("en-CA")} characters over.</p>
+          </div>
+        )}
+        {unsendableCrisis !== null && (
+          <div className="mt-2">
+            <CrisisSupport text={unsendableCrisis} />
+          </div>
+        )}
         <AlwaysThere />
       </form>
 

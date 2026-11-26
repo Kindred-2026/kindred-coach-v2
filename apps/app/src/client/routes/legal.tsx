@@ -43,7 +43,7 @@ export function Privacy() {
           <li>
             Technical logs: the time, the page address, error codes, an internal account number, and
             for each coach reply its size and how long it took. Never anything you or the coach
-            write. Nothing is logged when crisis helplines are shown.
+            write. No log entry records that crisis helplines were shown.
           </li>
         </ul>
         <p>
@@ -61,7 +61,10 @@ export function Privacy() {
         <p>
           Every message you send to the coach is first checked automatically, by word patterns and
           by an AI model, for signs that you or someone else may be in danger. If it finds any, you
-          are shown crisis helplines in place of a reply. No person reviews the result.
+          are shown crisis helplines in place of a reply. No person reviews the result. We keep,
+          with each message, the time that check finished. If a message is turned away or cannot be
+          sent, the word patterns are run on your own device; a message that was turned away is not
+          read or kept.
         </p>
       </Section>
 

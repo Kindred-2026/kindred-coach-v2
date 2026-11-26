@@ -150,6 +150,11 @@ export const messages = pgTable(
     stopReason: text("stop_reason"),
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
+    // For "user" rows: when the safety check finished with the message. Either it was
+    // cleared for the coach, or the crisis message was shown in reply. While this is
+    // empty the check has not finished, and the coach must not be asked to reply to
+    // the conversation.
+    screenedAt: timestamptz("screened_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
   },
   (t) => [

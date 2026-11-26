@@ -30,23 +30,49 @@ ended from the server at any time.
 
 A message goes through these steps, in this order (`src/worker/routes/chat.ts`):
 
-1. **Word patterns** (`chat/screen.ts`). If the person says outright that they want to
-   die or hurt themselves, the app's fixed crisis message is the reply. No model is
-   called, so this works even when Anthropic is unreachable. This list is kept short
+1. **Word patterns** (`src/shared/screen.ts`). If the person says outright that they
+   want to die or hurt themselves, the app's fixed crisis message is the reply. No model
+   is called, so this works even when Anthropic is unreachable. This list is kept short
    and certain, because nothing second-guesses it.
 2. **AI screen** (`classifyRisk` in `chat/model.ts`). A small model reads every other
    message with the last few turns and answers "crisis" or "none". On "crisis" the
-   fixed crisis message is the reply. If the screen cannot be reached:
-   - a message with worrying words gets the crisis message anyway;
-   - any other message is saved but **not passed to the coach**. The person is told no
-     reply is coming, with 911 and 9-8-8, and can ask for the reply later.
+   fixed crisis message is the reply. Otherwise:
+   - if the screen answers without a verdict (it refuses the message, say), the crisis
+     message is the reply: asking again would get the same non-answer;
+   - if the screen cannot be reached, a message with worrying words gets the crisis
+     message anyway;
+   - any other message is saved, marked as **waiting on the check**, and not passed to
+     the coach. The person is told no reply is coming, with 911 and 9-8-8, and can ask
+     for the reply later.
 3. **Limits.** Only now are the daily reply limit and the conversation length checked.
 4. **The coach model** writes the reply, which is streamed to the screen as it is
    written and stored when complete (if the browser goes away, for up to about 30
    seconds more). Its instructions (`chat/prompt.ts`) repeat the
    crisis steps, for anything the first two checks miss.
 
-Asking again for a reply that never came goes through the same steps from the top.
+**A message waiting on the check blocks the coach for its whole conversation.** Each
+message from the person carries the time the check finished with it
+(`messages.screened_at`): it was cleared, or the crisis message was shown in reply.
+While any is empty, the coach is not asked. Every later message, and every "ask for a
+reply", first puts each waiting message through steps 1 and 2 on its own, as if it had
+just been sent. Requests to the coach are built in one place, `coachHistory` in
+`chat/store.ts`, which refuses a conversation with a waiting message in it.
+
+**A verdict of danger is never answered with an error, and never dropped.** If the
+conversation moved on while the message was being checked, the crisis message is added
+at the end. If the conversation was deleted meanwhile, it goes into a new one. If
+nothing can be stored at all, it is shown without being saved.
+
+**Every message that says no reply is coming carries 911 and 9-8-8**: the coach failed
+or declined, a limit was reached, the message could not be checked.
+
+**What the server never sees, the chat screen checks.** A message can be turned away
+before step 1: the session has ended, the terms have changed and not yet been agreed
+to, the database or the network is down. The browser then runs the same word patterns
+itself and shows the crisis message if they match. It does the same for a draft that is
+too long to send. A message turned away is not read or stored. The
+server does not run the check for someone who is not signed in or has not agreed to the
+terms: that would be handling what they wrote without their agreement.
 
 Crisis wording and helplines live in one file, `src/shared/crisis.ts`, read by the
 screen, the stored message and the model's instructions. The chat screen also shows 911
@@ -102,14 +128,24 @@ These exist because the first version broke each of them.
   Cloudflare stores logs outside Canada. `console` is banned by the linter; use
   `src/worker/log.ts`. Error messages from the database and from Anthropic can quote
   what a person typed, so they are never logged: use `describeError` or
-  `describeModelError`. Nothing at all is logged when the crisis message is shown:
-  Cloudflare keeps each log line with the request it came from, which would tie it to a
-  person. Count them from the `messages` table instead.
+  `describeModelError`. No log line is written because the crisis message is shown, and
+  none says that it was: Cloudflare keeps each log line with the request it came from,
+  which would tie it to a person. Count crisis messages from the `messages` table
+  instead. A request that ends in the crisis message can still write a line about
+  something else that happened in it (the AI screen could not be reached, a database
+  write failed); that line reads the same as the one a request without a crisis message
+  writes. One case can still be told apart by someone who also has the response status:
+  when storing the crisis message fails, the failure is logged and the request goes on
+  to answer normally. That is deliberate. A failure to store a crisis message must not
+  go unseen. Conversation ids are left out of the logged path.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
-  (a daily limit today, a paywall later) may run before the safety check, and no message
-  reaches the coach model until the check has passed it.
+  (a daily limit today, a paywall later) may run before the safety check. The coach
+  model is never asked to reply while any message in the conversation is still waiting
+  on the check. Sign-in and the recorded agreement do come first, because nothing may
+  be collected without them; the chat screen covers that gap with the word patterns.
 - **Add a test phrase with every change to the crisis patterns**
-  (`apps/app/test/screen.test.ts`).
+  (`apps/app/test/screen.test.ts`). The patterns run in the browser as well as on the
+  server, so `src/shared/screen.ts` must stay free of anything only one of them has.
 - **Anthropic is told nothing about who is writing:** no email, no account id. Only the
   conversation and the name the person asked to be called.
 - **Every query is scoped to the signed-in user's id** taken from the session, never
