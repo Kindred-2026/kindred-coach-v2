@@ -9,6 +9,7 @@ import {
   MAX_MESSAGE_CHARS,
 } from "../../shared/chat.ts";
 import { CANNOT_REPLY_MESSAGE, CRISIS_MESSAGE, HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
+import { storable } from "../../shared/text.ts";
 import {
   classifyRisk,
   createModelClient,
@@ -51,14 +52,7 @@ export interface ChatOptions {
 }
 
 const newMessage = z.object({
-  content: z
-    .string()
-    // The database cannot store this character, and it carries no meaning.
-    .transform((text) => text.replaceAll("\u0000", ""))
-    // Half of a character pair, as a damaged paste can leave behind. The model provider
-    // rejects text containing one, and would reject it again every time it was asked.
-    .transform((text) => text.replace(/\p{Cs}/gu, String.fromCharCode(0xfffd)))
-    .pipe(z.string().trim().min(1).max(MAX_MESSAGE_CHARS)),
+  content: z.string().transform(storable).pipe(z.string().trim().min(1).max(MAX_MESSAGE_CHARS)),
   /** Left out for the first message of a new conversation. */
   conversationId: z.uuid().optional(),
 });

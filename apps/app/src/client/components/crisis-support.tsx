@@ -44,11 +44,17 @@ export function CrisisSupport({ text }: { text: string }) {
 const linkFor = (id: string) =>
   CRISIS_RESOURCES.find((resource) => resource.id === id)?.contacts[0]?.href;
 
-/** Always on screen under the chat, whatever else is happening. */
-export function AlwaysThere() {
+/**
+ * Always on screen, whatever else is happening: under the chat, and under every
+ * check-in screen, where it also says that nobody is reading along.
+ */
+export function AlwaysThere({ on = "coach" }: { on?: "coach" | "check-ins" }) {
   return (
     <p className="mt-2 text-center text-xs text-stone-500 dark:text-stone-400">
-      Kindred is an AI, not medical care or an emergency service. In immediate danger,{" "}
+      {on === "coach"
+        ? "Kindred is an AI, not medical care or an emergency service."
+        : "Kindred Coach is not medical care or an emergency service, and nobody reads your check-ins as you write them."}{" "}
+      In immediate danger,{" "}
       <a href={linkFor("emergency")} className="underline">
         call 911
       </a>

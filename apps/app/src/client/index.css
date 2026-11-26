@@ -4,6 +4,9 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --color-brand: oklch(0.52 0.11 195);
   --color-brand-strong: oklch(0.44 0.11 195);
+  /* The one colour charts are drawn in, on the light and the dark background. */
+  --color-mark: #0086a0;
+  --color-mark-dark: #21adad;
 }
 
 @layer base {

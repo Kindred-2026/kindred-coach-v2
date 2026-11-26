@@ -149,7 +149,8 @@ function KeyPoints() {
     <dl className="mt-6 space-y-4 rounded-lg bg-stone-100 p-4 text-sm dark:bg-stone-900">
       <Point title="What we collect">
         Your email address from sign-in, the province or territory you live in, and whatever you
-        choose to tell Kindred Coach, which may include details about your health and wellbeing.
+        choose to tell Kindred Coach, in conversations with the coach and in your daily check-ins,
+        which may include details about your health and wellbeing.
       </Point>
       <Point title="Why">
         To run your account and provide the coaching features. It is never sold and never used for
@@ -158,9 +159,9 @@ function KeyPoints() {
       <Point title="Who else handles it">
         The companies that run the app for us: sign-in, hosting, the database, and the AI model that
         writes the coach's replies. The database is in Canada. What you write to the coach is sent
-        to the AI company in the United States to produce each reply. All of these companies are
-        based in the United States, where courts and government authorities can lawfully demand
-        access.
+        to the AI company in the United States to produce each reply; your check-ins are not. All of
+        these companies are based in the United States, where courts and government authorities can
+        lawfully demand access.
       </Point>
       <Point title="What could go wrong">
         No online service can promise perfect security. If there were a breach, what you have

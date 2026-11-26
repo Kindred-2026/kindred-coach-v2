@@ -1,7 +1,17 @@
 import { hc, type InferResponseType } from "hono/client";
 import { type ChatEvent, type ChatMessage, parseChatEvents } from "../shared/chat.ts";
+import type {
+  DayRecord,
+  EveningReflection,
+  Habit,
+  MorningCheckIn,
+  PastDay,
+  Progress,
+  ProgressRange,
+} from "../shared/checkins.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
 import type { AppType } from "../worker/app.ts";
+import { forgetEverythingKept } from "./kept-draft.ts";
 
 /**
  * The typed API client. Route paths, request bodies and response shapes come from
@@ -78,6 +88,7 @@ export const EXPORT_URL = "/api/account/export";
 export async function deleteAccount(): Promise<void> {
   const res = await api.api.account.$delete();
   if (res.status !== 200) throw await toApiError(res);
+  forgetEverythingKept();
   window.location.assign((await res.json()).redirectTo);
 }
 
@@ -85,6 +96,7 @@ export async function deleteAccount(): Promise<void> {
 export async function signOut(): Promise<void> {
   const res = await api.auth.logout.$post();
   if (res.status !== 200) throw await toApiError(res);
+  forgetEverythingKept();
   window.location.assign((await res.json()).redirectTo);
 }
 
@@ -153,4 +165,101 @@ export function sendChatMessage(content: string, conversationId: string | null) 
 /** Asks again for a reply to the last message, when it never got one. */
 export function retryChatReply(conversationId: string) {
   return chatEvents(`/api/chat/conversations/${encodeURIComponent(conversationId)}/reply`);
+}
+
+/*
+ * Check-ins. The day in every call is the date on this device (see shared/day.ts).
+ */
+
+export async function fetchDay(day: string): Promise<DayRecord> {
+  const res = await api.api.days[":day"].$get({ param: { day } });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).record;
+}
+
+export async function saveMorning(day: string, entry: MorningCheckIn): Promise<MorningCheckIn> {
+  const res = await api.api.days[":day"].morning.$put({ param: { day }, json: entry });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).morning;
+}
+
+export async function saveEvening(
+  day: string,
+  entry: EveningReflection,
+): Promise<EveningReflection> {
+  const res = await api.api.days[":day"].evening.$put({ param: { day }, json: entry });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).evening;
+}
+
+export async function saveGratitude(day: string, content: string): Promise<void> {
+  const res = await api.api.days[":day"].gratitude.$put({ param: { day }, json: { content } });
+  if (res.status !== 200) throw await toApiError(res);
+}
+
+export type EntryKind = "morning" | "evening" | "gratitude";
+
+export async function deleteEntry(day: string, kind: EntryKind): Promise<void> {
+  const res = await api.api.days[":day"][kind].$delete({ param: { day } });
+  if (res.status !== 200) throw await toApiError(res);
+}
+
+/** Ticks a habit for a day, or takes the tick back. */
+export async function setHabitDone(day: string, id: string, done: boolean): Promise<void> {
+  const habit = api.api.days[":day"].habits[":id"];
+  const res = await (done
+    ? habit.$put({ param: { day, id } })
+    : habit.$delete({ param: { day, id } }));
+  if (res.status !== 200) throw await toApiError(res);
+}
+
+export async function listHabits(): Promise<Habit[]> {
+  const res = await api.api.habits.$get();
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).habits;
+}
+
+export async function addHabit(input: {
+  name: string;
+  description: string | null;
+  startedOn: string;
+}): Promise<Habit> {
+  const res = await api.api.habits.$post({ json: input });
+  if (res.status !== 201) throw await toApiError(res);
+  return (await res.json()).habit;
+}
+
+export async function changeHabit(
+  id: string,
+  changes: {
+    name?: string;
+    description?: string | null;
+    /** Set it aside from this day. */
+    setAsideOn?: string;
+    /** Bring it back from this day. */
+    bringBackOn?: string;
+  },
+): Promise<Habit> {
+  const res = await api.api.habits[":id"].$patch({ param: { id }, json: changes });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).habit;
+}
+
+export async function deleteHabit(id: string): Promise<void> {
+  const res = await api.api.habits[":id"].$delete({ param: { id } });
+  if (res.status !== 200) throw await toApiError(res);
+}
+
+export async function fetchHistory(
+  before: string,
+): Promise<{ days: PastDay[]; nextBefore: string | null }> {
+  const res = await api.api.history.$get({ query: { before } });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+export async function fetchProgress(today: string, days: ProgressRange): Promise<Progress> {
+  const res = await api.api.progress.$get({ query: { today, days: String(days) } });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).progress;
 }

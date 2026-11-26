@@ -1,13 +1,16 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   date,
+  foreignKey,
   index,
   integer,
   pgTable,
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -179,7 +182,158 @@ export const chatUsage = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.day] })],
 );
 
+/*
+ * Check-ins. Each belongs to a calendar day as the person lived it: the date on their
+ * own device when they wrote it. One per person per day is the primary key, so a second
+ * save for the same day changes the first and can never sit beside it.
+ *
+ * Answers that are a choice from a fixed list carry a CHECK, and so does the length of
+ * each longer piece of writing, so nothing else can be stored in those whatever the
+ * server code allows. (A CHECK passes when the column is empty.) The small things to do
+ * in a morning check-in are limited to three here; the server limits how long each is.
+ */
+
+/** The morning check-in. Every answer is optional; an entry with none is not stored. */
+export const morningCheckIns = pgTable(
+  "morning_check_ins",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date({ mode: "string" }).notNull(),
+    // How clear their mind is: "clear", "scattered", "heavy" or "overwhelmed".
+    mentalLoad: text("mental_load"),
+    // Up to three small things to do today, in the order they were written.
+    goals: text().array().notNull().default(sql`'{}'`),
+    note: text(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.day] }),
+    check(
+      "morning_check_ins_mental_load_check",
+      sql`${t.mentalLoad} in ('clear', 'scattered', 'heavy', 'overwhelmed')`,
+    ),
+    check("morning_check_ins_goals_check", sql`cardinality(${t.goals}) <= 3`),
+    check("morning_check_ins_note_check", sql`char_length(${t.note}) <= 2000`),
+  ],
+);
+
+/** The evening reflection. Every answer is optional; an entry with none is not stored. */
+export const eveningReflections = pgTable(
+  "evening_reflections",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date({ mode: "string" }).notNull(),
+    // How the day was: "great", "good", "okay", "difficult" or "rough".
+    mood: text(),
+    wentWell: text("went_well"),
+    wasHard: text("was_hard"),
+    // What they want to carry into tomorrow. Shown back on the next morning's check-in.
+    intention: text(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.day] }),
+    check(
+      "evening_reflections_mood_check",
+      sql`${t.mood} in ('great', 'good', 'okay', 'difficult', 'rough')`,
+    ),
+    check(
+      "evening_reflections_length_check",
+      sql`char_length(${t.wentWell}) <= 2000 and char_length(${t.wasHard}) <= 2000 and char_length(${t.intention}) <= 2000`,
+    ),
+  ],
+);
+
+/** What the person was grateful for on a day, in their own words. */
+export const gratitudeEntries = pgTable(
+  "gratitude_entries",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date({ mode: "string" }).notNull(),
+    content: text().notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.day] }),
+    check("gratitude_entries_content_check", sql`char_length(${t.content}) between 1 and 2000`),
+  ],
+);
+
+/**
+ * Something the person wants to do every day. Setting a habit aside keeps its history;
+ * deleting it removes the history too.
+ */
+export const habits = pgTable(
+  "habits",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    description: text(),
+    // The first day it counts for, and the day it was set aside (it does not count
+    // for that day or any after). Both are the date on the person's device. A habit
+    // brought back after being set aside starts again from the day it came back.
+    startedOn: date("started_on", { mode: "string" }).notNull(),
+    archivedOn: date("archived_on", { mode: "string" }),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("habits_user_id_idx").on(t.userId),
+    // Not a rule of its own (`id` is already unique): it is what lets a tick point at
+    // a habit and its owner together. See `habit_checks`.
+    unique("habits_id_user_id_key").on(t.id, t.userId),
+    check("habits_name_check", sql`char_length(${t.name}) between 1 and 100`),
+    check("habits_description_check", sql`char_length(${t.description}) <= 500`),
+    check("habits_archived_on_check", sql`${t.archivedOn} >= ${t.startedOn}`),
+  ],
+);
+
+/**
+ * A day on which a habit was done. There is a row or there is not: undoing a tick
+ * deletes it. The key makes a second tick for the same day impossible.
+ *
+ * `user_id` repeats the habit's owner so that every read can be scoped to the
+ * signed-in person directly. The link to the habit is by habit and owner together, so
+ * the database itself refuses a tick filed under anyone but the habit's owner.
+ */
+export const habitChecks = pgTable(
+  "habit_checks",
+  {
+    habitId: uuid("habit_id").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date({ mode: "string" }).notNull(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.habitId, t.day] }),
+    foreignKey({
+      name: "habit_checks_habit_id_user_id_habits_fk",
+      columns: [t.habitId, t.userId],
+      foreignColumns: [habits.id, habits.userId],
+    }).onDelete("cascade"),
+    index("habit_checks_user_id_day_idx").on(t.userId, t.day),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Message = typeof messages.$inferSelect;
+export type MorningCheckIn = typeof morningCheckIns.$inferSelect;
+export type EveningReflection = typeof eveningReflections.$inferSelect;
+export type GratitudeEntry = typeof gratitudeEntries.$inferSelect;
+export type Habit = typeof habits.$inferSelect;

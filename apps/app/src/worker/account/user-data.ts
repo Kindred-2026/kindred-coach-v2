@@ -3,7 +3,12 @@ import {
   consents,
   conversations,
   type Db,
+  eveningReflections,
+  gratitudeEntries,
+  habitChecks,
+  habits,
   messages,
+  morningCheckIns,
   sessions,
   type User,
 } from "@kindred/db";
@@ -79,6 +84,72 @@ export const USER_DATA_TABLES = {
       .from(chatUsage)
       .where(eq(chatUsage.userId, userId))
       .orderBy(asc(chatUsage.day)),
+  // The check-ins, each under the day it was written for. "updatedAt" is when it was
+  // last changed.
+  morning_check_ins: (db, userId) =>
+    db
+      .select({
+        day: morningCheckIns.day,
+        mentalLoad: morningCheckIns.mentalLoad,
+        goals: morningCheckIns.goals,
+        note: morningCheckIns.note,
+        createdAt: morningCheckIns.createdAt,
+        updatedAt: morningCheckIns.updatedAt,
+      })
+      .from(morningCheckIns)
+      .where(eq(morningCheckIns.userId, userId))
+      .orderBy(asc(morningCheckIns.day)),
+  evening_reflections: (db, userId) =>
+    db
+      .select({
+        day: eveningReflections.day,
+        mood: eveningReflections.mood,
+        wentWell: eveningReflections.wentWell,
+        wasHard: eveningReflections.wasHard,
+        intention: eveningReflections.intention,
+        createdAt: eveningReflections.createdAt,
+        updatedAt: eveningReflections.updatedAt,
+      })
+      .from(eveningReflections)
+      .where(eq(eveningReflections.userId, userId))
+      .orderBy(asc(eveningReflections.day)),
+  gratitude_entries: (db, userId) =>
+    db
+      .select({
+        day: gratitudeEntries.day,
+        content: gratitudeEntries.content,
+        createdAt: gratitudeEntries.createdAt,
+        updatedAt: gratitudeEntries.updatedAt,
+      })
+      .from(gratitudeEntries)
+      .where(eq(gratitudeEntries.userId, userId))
+      .orderBy(asc(gratitudeEntries.day)),
+  // "archivedOn" is the day a habit was set aside, if it has been.
+  habits: (db, userId) =>
+    db
+      .select({
+        id: habits.id,
+        name: habits.name,
+        description: habits.description,
+        startedOn: habits.startedOn,
+        archivedOn: habits.archivedOn,
+        createdAt: habits.createdAt,
+        updatedAt: habits.updatedAt,
+      })
+      .from(habits)
+      .where(eq(habits.userId, userId))
+      .orderBy(asc(habits.id)),
+  // Each day a habit was done.
+  habit_checks: (db, userId) =>
+    db
+      .select({
+        habitId: habitChecks.habitId,
+        day: habitChecks.day,
+        createdAt: habitChecks.createdAt,
+      })
+      .from(habitChecks)
+      .where(eq(habitChecks.userId, userId))
+      .orderBy(asc(habitChecks.day), asc(habitChecks.habitId)),
 } satisfies Record<string, Reader>;
 
 /** Everything held about one person, in a form they can read and keep. */
