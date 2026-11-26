@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type DayRecord, MENTAL_LOAD_LABELS, MOOD_LABELS } from "../../shared/checkins.ts";
 import { addDays, isDay } from "../../shared/day.ts";
@@ -299,6 +299,15 @@ function HabitTicks({ record }: { record: DayRecord }) {
   const queryClient = useQueryClient();
   const key = dayKey(record.day);
   const [failure, setFailure] = useState<unknown>(null);
+  // The habits with a change on its way to the server. A second tap on one of them is
+  // ignored until the first is settled: two changes to one habit could otherwise arrive
+  // in either order, or one could fail and be put back over the other.
+  const inFlight = useRef(new Set<string>());
+  const change = (id: string, done: boolean) => {
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    tick.mutate({ id, done });
+  };
   // On a day that can no longer be changed: the tick someone has asked to take away.
   const [removing, setRemoving] = useState<string | null>(null);
   const show = (id: string, done: boolean) =>
@@ -325,7 +334,10 @@ function HabitTicks({ record }: { record: DayRecord }) {
       show(change.id, !change.done);
       setFailure(error);
     },
-    onSettled: () => refreshCheckIns(queryClient),
+    onSettled: (_data, _error, change) => {
+      inFlight.current.delete(change.id);
+      return refreshCheckIns(queryClient);
+    },
   });
 
   if (record.habits.length === 0) {
@@ -347,7 +359,7 @@ function HabitTicks({ record }: { record: DayRecord }) {
                 className="size-5 accent-brand"
                 checked={habit.done}
                 disabled={!record.canChange}
-                onChange={(event) => tick.mutate({ id: habit.id, done: event.target.checked })}
+                onChange={(event) => change(habit.id, event.target.checked)}
               />
               <span className="break-words">{habit.name}</span>
             </label>
@@ -362,7 +374,7 @@ function HabitTicks({ record }: { record: DayRecord }) {
                     className={dangerButton}
                     onClick={() => {
                       setRemoving(null);
-                      tick.mutate({ id: habit.id, done: false });
+                      change(habit.id, false);
                     }}
                   >
                     Remove

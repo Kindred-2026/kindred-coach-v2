@@ -272,6 +272,18 @@ describe("a habit's name", () => {
     await waitFor(() => expect(sent.map((request) => request.path)).toEqual(["/api/habits"]));
   });
 
+  it("is read when Rename is opened on a habit whose own words are worrying", async () => {
+    server.habits = [
+      { id: "h1", name: OUTRIGHT, description: null, startedOn: TODAY, archivedOn: null },
+    ];
+    open("/habits");
+    const rename = await screen.findByRole("button", { name: "Rename" });
+    expect(helplines()).toBeNull();
+    fireEvent.click(rename);
+    expect(helplines()).not.toBeNull();
+    expect(sent).toEqual([]);
+  });
+
   it("is read when a habit is renamed", async () => {
     server.habits = [
       { id: "h1", name: "Walk", description: null, startedOn: TODAY, archivedOn: null },
@@ -368,6 +380,29 @@ describe("ticking a habit on the Today page", () => {
     await waitFor(() =>
       expect((screen.getByLabelText("Walk") as HTMLInputElement).checked).toBe(true),
     );
+  });
+
+  it("ignores a second tap on the same habit until the first has been dealt with", async () => {
+    server.day = WITH_HABITS;
+    open("/");
+    const walk = (await screen.findByLabelText("Walk")) as HTMLInputElement;
+    server.day = {
+      ...WITH_HABITS,
+      habits: WITH_HABITS.habits.map((habit) => ({ ...habit, done: habit.id === "h1" })),
+    };
+    // Tick, and untick before the tick has reached the server.
+    fireEvent.click(walk);
+    fireEvent.click(walk);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.method).toBe("PUT");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Walk") as HTMLInputElement).checked).toBe(true),
+    );
+    expect(sent).toHaveLength(1);
+
+    // Once that is settled, the next tap goes through.
+    fireEvent.click(screen.getByLabelText("Walk"));
+    await waitFor(() => expect(sent.map((request) => request.method)).toEqual(["PUT", "DELETE"]));
   });
 
   it("takes the tick back and says so when the server refuses it", async () => {

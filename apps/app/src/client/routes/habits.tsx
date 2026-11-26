@@ -267,7 +267,15 @@ function Kept(props: { habit: Habit; progress: HabitProgress | undefined; today:
             <DeleteHabit habit={habit} onCancel={() => setMode("view")} />
           ) : (
             <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" className={quietButton} onClick={() => setMode("edit")}>
+              <button
+                type="button"
+                className={quietButton}
+                onClick={() => {
+                  setMode("edit");
+                  // The form opens on the habit's own words: read them as it does.
+                  checkNow();
+                }}
+              >
                 Rename
               </button>
               <button

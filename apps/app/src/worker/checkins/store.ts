@@ -300,6 +300,8 @@ export async function updateHabit(
     let { startedOn, archivedOn } = existing;
     if (changes.bringBackOn !== undefined && archivedOn !== null) {
       if (kept >= MAX_ACTIVE_HABITS) return "too_many_kept";
+      // On the day it was set aside, or (two devices a day apart) the day before: it
+      // was never set aside for a whole day, so nothing was missed and the start stays.
       if (changes.bringBackOn > archivedOn) startedOn = changes.bringBackOn;
       archivedOn = null;
     } else if (changes.setAsideOn !== undefined && archivedOn === null) {
