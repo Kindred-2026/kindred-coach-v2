@@ -88,6 +88,11 @@ function Entry<T extends object>(props: { spec: EntrySpec<T>; day: string; today
   // loaded earlier. A form opened on an old copy would look empty for an entry written
   // meanwhile on another device, and saving it would replace that entry.
   const record = useDayForWriting(day);
+  // Only an answer that arrived after this form was opened will do. Anything older is
+  // a copy from before, however recently it was read.
+  const [openedAt] = useState(() => Date.now());
+  const current =
+    record.data !== undefined && record.dataUpdatedAt >= openedAt ? record.data : null;
 
   return (
     <div className="mx-auto max-w-xl">
@@ -102,12 +107,12 @@ function Entry<T extends object>(props: { spec: EntrySpec<T>; day: string; today
         {longDay(day, today)}. {spec.intro}
       </p>
       <div className="mt-6">
-        {record.isPending ? (
-          <Loading />
-        ) : record.data === undefined ? (
+        {current !== null ? (
+          <EntryForm spec={spec} day={day} record={current} />
+        ) : record.isError ? (
           <LoadProblem what="this day" error={record.error} onRetry={() => void record.refetch()} />
         ) : (
-          <EntryForm spec={spec} day={day} record={record.data} />
+          <Loading />
         )}
       </div>
       <div className="mt-8">

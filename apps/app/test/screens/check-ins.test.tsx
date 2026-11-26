@@ -116,7 +116,10 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 
 function drawHtml(path: string, loaded: [readonly unknown[], unknown][] = []): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-  for (const [key, data] of loaded) queryClient.setQueryData(key, data);
+  // As if each had arrived from the server this instant: a form will not open on anything older.
+  for (const [key, data] of loaded) {
+    queryClient.setQueryData(key, data, { updatedAt: Date.now() + 1000 });
+  }
   const page = (element: ReactNode) => element;
   const html = renderToString(
     <QueryClientProvider client={queryClient}>

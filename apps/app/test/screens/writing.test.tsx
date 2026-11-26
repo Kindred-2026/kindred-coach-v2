@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../../src/client/api.ts";
-import { dayKey } from "../../src/client/days.ts";
+import { dayForWritingKey, dayKey } from "../../src/client/days.ts";
 import { Evening, Gratitude, Morning } from "../../src/client/routes/entries.tsx";
 import { Habits } from "../../src/client/routes/habits.tsx";
 import { Today } from "../../src/client/routes/today.tsx";
@@ -62,6 +62,8 @@ let server: {
   habits: Habit[];
   /** Status for anything that changes data. 200 unless a test says otherwise. */
   writes: number;
+  /** False to make every read fail, as when the server cannot be reached. */
+  reads: boolean;
   writeError: { code: string; message: string };
 };
 let sent: { method: string; path: string; body: unknown }[];
@@ -74,6 +76,7 @@ beforeEach(() => {
     day: EMPTY,
     habits: [],
     writes: 200,
+    reads: true,
     writeError: { code: "internal_error", message: "Something went wrong on our side." },
   };
   sent = [];
@@ -85,6 +88,7 @@ beforeEach(() => {
     );
     const method = init?.method ?? "GET";
     if (method === "GET") {
+      if (!server.reads) return json({ error: { code: "internal_error", message: "Down." } }, 500);
       if (path.startsWith("/api/days/")) return json({ record: server.day });
       if (path.startsWith("/api/habits")) return json({ habits: server.habits });
       if (path.startsWith("/api/progress")) return json({ progress: NO_PROGRESS });
@@ -108,10 +112,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(path: string, seed: (queryClient: QueryClient) => void = () => undefined) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+const newQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+/** Opens a screen. Pass the same `queryClient` twice to stay in one visit to the app. */
+function open(
+  path: string,
+  seed: (queryClient: QueryClient) => void = () => undefined,
+  queryClient = newQueryClient(),
+) {
   seed(queryClient);
   return render(
     <QueryClientProvider client={queryClient}>
@@ -278,9 +287,26 @@ describe("opening a form", () => {
   it("waits for the server and never opens on a copy another screen loaded earlier", async () => {
     // The Today page loaded the day this morning, before the reflection was written elsewhere.
     server.day = WRITTEN;
-    open(`/day/${TODAY}/evening`, (queryClient) => queryClient.setQueryData(dayKey(TODAY), EMPTY));
+    open(`/day/${TODAY}/evening`, (queryClient) => {
+      queryClient.setQueryData(dayKey(TODAY), EMPTY);
+      queryClient.setQueryData(dayForWritingKey(TODAY), EMPTY, { updatedAt: Date.now() - 1 });
+    });
 
     // Not an empty form in the meantime: saving one would wipe what was written.
+    expect(screen.queryByLabelText("What went well?")).toBeNull();
+    const field = (await screen.findByLabelText("What went well?")) as HTMLTextAreaElement;
+    expect(field.value).toBe("Written on my phone");
+  });
+
+  it("reads the day again every time, even straight after another form for the same day", async () => {
+    const visit = newQueryClient();
+    open(`/day/${TODAY}/morning`, undefined, visit);
+    await screen.findByLabelText("Anything else on your mind?");
+    cleanup();
+
+    // Written on another device in the meantime.
+    server.day = WRITTEN;
+    open(`/day/${TODAY}/evening`, undefined, visit);
     expect(screen.queryByLabelText("What went well?")).toBeNull();
     const field = (await screen.findByLabelText("What went well?")) as HTMLTextAreaElement;
     expect(field.value).toBe("Written on my phone");
@@ -353,5 +379,17 @@ describe("ticking a habit on the Today page", () => {
       expect((screen.getByLabelText("Walk") as HTMLInputElement).checked).toBe(false),
     );
     expect((screen.getByLabelText("Water") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("takes the tick back even when the day cannot be read again afterwards", async () => {
+    server.day = WITH_HABITS;
+    open("/");
+    const walk = await screen.findByLabelText("Walk");
+    // The server goes away: the tick fails, and so does reading the day back.
+    server.writes = 500;
+    server.reads = false;
+    fireEvent.click(walk);
+    await screen.findByText("Something went wrong on our side.");
+    expect((screen.getByLabelText("Walk") as HTMLInputElement).checked).toBe(false);
   });
 });

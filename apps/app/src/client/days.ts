@@ -30,8 +30,9 @@ export const useDay = (day: string) =>
 export const dayForWritingKey = (day: string) => [CHECK_INS, "writing", day] as const;
 
 /**
- * A day as a form opens on it: always read from the server first, and forgotten as
- * soon as the form is closed, so that a form can never open on an old copy.
+ * A day as a form opens on it: read from the server every time a form is opened, and
+ * not kept once the form is closed. The form itself also refuses any answer older than
+ * its own opening (see `Entry`), so it can never start from an old copy.
  */
 export const useDayForWriting = (day: string) =>
   useQuery({
