@@ -15,7 +15,11 @@ import { Day, Today } from "./routes/today.tsx";
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+    // "always": a request is tried even when the browser believes it is offline. It
+    // then fails at once and is shown as a failure. Held back until the connection
+    // returned, a save would sit on "Saving…" with nothing said.
+    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false, networkMode: "always" },
+    mutations: { networkMode: "always" },
   },
 });
 

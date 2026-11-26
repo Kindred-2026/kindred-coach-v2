@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type DayRecord, MENTAL_LOAD_LABELS, MOOD_LABELS } from "../../shared/checkins.ts";
 import { addDays, isDay } from "../../shared/day.ts";
@@ -33,7 +33,7 @@ export function Today() {
         <Loading />
       ) : record.data === undefined ? (
         // Never shown as an empty day: that would say nothing has been done.
-        <LoadProblem what="today" onRetry={() => void record.refetch()} />
+        <LoadProblem what="today" error={record.error} onRetry={() => void record.refetch()} />
       ) : (
         <>
           <Next
@@ -98,7 +98,11 @@ export function Day() {
       {record.isPending ? (
         <Loading />
       ) : record.data === undefined ? (
-        <LoadProblem what={shortDay(day)} onRetry={() => void record.refetch()} />
+        <LoadProblem
+          what={shortDay(day)}
+          error={record.error}
+          onRetry={() => void record.refetch()}
+        />
       ) : (
         <>
           {!record.data.canChange && (
@@ -194,6 +198,14 @@ function Next({ step, today }: { step: NextStep; today: string }) {
           See today's habits
         </a>
       )}
+      {/* After midnight this page is already the new day's. Yesterday is one step away. */}
+      {(step.kind === "close_yesterday" || step.kind === "night") && (
+        <p className="mt-3">
+          <Link to={`/day/${addDays(today, -1)}`} className={link}>
+            Open all of yesterday
+          </Link>
+        </p>
+      )}
     </section>
   );
 }
@@ -278,27 +290,30 @@ function Section(props: { id?: string; title: string; action: ReactNode; childre
 function HabitTicks({ record }: { record: DayRecord }) {
   const queryClient = useQueryClient();
   const key = dayKey(record.day);
+  const [failure, setFailure] = useState<unknown>(null);
+  const show = (id: string, done: boolean) =>
+    queryClient.setQueryData<DayRecord>(
+      key,
+      (old) =>
+        old && {
+          ...old,
+          habits: old.habits.map((habit) => (habit.id === id ? { ...habit, done } : habit)),
+        },
+    );
   const tick = useMutation({
     mutationFn: (change: { id: string; done: boolean }) =>
       setHabitDone(record.day, change.id, change.done),
     // Shown at once, and put back if the server says no.
     onMutate: async (change) => {
+      setFailure(null);
       await queryClient.cancelQueries({ queryKey: key });
-      const before = queryClient.getQueryData<DayRecord>(key);
-      queryClient.setQueryData<DayRecord>(
-        key,
-        (old) =>
-          old && {
-            ...old,
-            habits: old.habits.map((habit) =>
-              habit.id === change.id ? { ...habit, done: change.done } : habit,
-            ),
-          },
-      );
-      return { before };
+      show(change.id, change.done);
     },
-    onError: (_error, _change, context) => {
-      if (context?.before !== undefined) queryClient.setQueryData(key, context.before);
+    // Only this habit is put back. Another tick may be on its way at the same moment,
+    // and restoring a copy of the whole day would undo that one too.
+    onError: (error, change) => {
+      show(change.id, !change.done);
+      setFailure(error);
     },
     onSettled: () => refreshCheckIns(queryClient),
   });
@@ -329,9 +344,9 @@ function HabitTicks({ record }: { record: DayRecord }) {
           </li>
         ))}
       </ul>
-      {tick.isError && (
+      {failure !== null && (
         <div className="mt-2">
-          <SaveProblem error={tick.error} />
+          <SaveProblem error={failure} />
         </div>
       )}
     </>

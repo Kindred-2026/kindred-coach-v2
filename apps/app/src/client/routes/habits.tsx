@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { supportFor } from "../../shared/checkin-support.ts";
 import {
   type Habit,
   type HabitProgress,
@@ -9,7 +8,7 @@ import {
   MAX_HABIT_NAME_CHARS,
 } from "../../shared/checkins.ts";
 import { addHabit, changeHabit, deleteHabit } from "../api.ts";
-import { AlwaysThere, CrisisSupport } from "../components/crisis-support.tsx";
+import { AlwaysThere } from "../components/crisis-support.tsx";
 import {
   dangerButton,
   LineAnswer,
@@ -19,6 +18,8 @@ import {
   overBy,
   quietButton,
   SaveProblem,
+  Support,
+  useSupport,
 } from "../components/entry.tsx";
 import { countDays, refreshCheckIns, useHabits, useNow, useProgress } from "../days.ts";
 
@@ -33,10 +34,6 @@ export function Habits() {
   const { today } = useNow();
   const habits = useHabits();
   const progress = useProgress(today, 7);
-  // Shown once something typed here has worrying words in it, and kept for the visit.
-  const [support, setSupport] = useState<string | null>(null);
-  const check = (writing: string[]) => setSupport((shown) => shown ?? supportFor(writing));
-
   const kept = habits.data?.filter((habit) => habit.archivedOn === null) ?? [];
   const aside = habits.data?.filter((habit) => habit.archivedOn !== null) ?? [];
 
@@ -54,7 +51,11 @@ export function Habits() {
         {habits.isPending ? (
           <Loading />
         ) : habits.data === undefined ? (
-          <LoadProblem what="your habits" onRetry={() => void habits.refetch()} />
+          <LoadProblem
+            what="your habits"
+            error={habits.error}
+            onRetry={() => void habits.refetch()}
+          />
         ) : (
           <>
             {kept.length === 0 ? (
@@ -69,20 +70,13 @@ export function Habits() {
                       habit={habit}
                       progress={progress.data?.habits.find((each) => each.id === habit.id)}
                       today={today}
-                      onWritten={check}
                     />
                   </li>
                 ))}
               </ul>
             )}
 
-            <NewHabit today={today} onWritten={check} />
-
-            {support !== null && (
-              <div className="mt-6">
-                <CrisisSupport text={support} />
-              </div>
-            )}
+            <NewHabit today={today} />
 
             {aside.length > 0 && (
               <details className="mt-8 border-t border-stone-200 pt-4 dark:border-stone-800">
@@ -92,7 +86,7 @@ export function Habits() {
                 <ul className="mt-3 space-y-3">
                   {aside.map((habit) => (
                     <li key={habit.id}>
-                      <SetAside habit={habit} />
+                      <SetAside habit={habit} today={today} />
                     </li>
                   ))}
                 </ul>
@@ -108,7 +102,17 @@ export function Habits() {
   );
 }
 
-function NewHabit({ today, onWritten }: { today: string; onWritten: (writing: string[]) => void }) {
+/**
+ * True when a habit form holds something that pressing its button would not send: a
+ * name or note over its limit, or a note with no name. The word patterns are then run
+ * on it as it stands, because nothing else will read it.
+ */
+const cannotBeSent = (name: string, description: string) =>
+  overBy(name, MAX_HABIT_NAME_CHARS) > 0 ||
+  overBy(description, MAX_HABIT_DESCRIPTION_CHARS) > 0 ||
+  (name.trim() === "" && description.trim() !== "");
+
+function NewHabit({ today }: { today: string }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -127,14 +131,18 @@ function NewHabit({ today, onWritten }: { today: string; onWritten: (writing: st
   });
   const tooLong =
     overBy(name, MAX_HABIT_NAME_CHARS) > 0 || overBy(description, MAX_HABIT_DESCRIPTION_CHARS) > 0;
+  const { support, checkNow } = useSupport({
+    writing: [name, description],
+    cannotBeSent: cannotBeSent(name, description),
+  });
 
   return (
     <form
       className="mt-8 space-y-3 rounded-lg border border-stone-200 p-4 dark:border-stone-800"
       onSubmit={(event) => {
         event.preventDefault();
+        checkNow();
         if (add.isPending || tooLong || name.trim() === "") return;
-        onWritten([name, description]);
         add.mutate();
       }}
     >
@@ -160,6 +168,7 @@ function NewHabit({ today, onWritten }: { today: string; onWritten: (writing: st
         {add.isPending ? "Adding…" : "Add habit"}
       </button>
       {add.isError && <SaveProblem error={add.error} />}
+      <Support text={support} />
     </form>
   );
 }
@@ -174,12 +183,7 @@ function streakLine(progress: HabitProgress): string {
   return parts.join(" · ");
 }
 
-function Kept(props: {
-  habit: Habit;
-  progress: HabitProgress | undefined;
-  today: string;
-  onWritten: (writing: string[]) => void;
-}) {
+function Kept(props: { habit: Habit; progress: HabitProgress | undefined; today: string }) {
   const { habit } = props;
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"view" | "edit" | "delete">("view");
@@ -195,11 +199,15 @@ function Kept(props: {
     onSuccess: done,
   });
   const setAside = useMutation({
-    mutationFn: () => changeHabit(habit.id, { archivedOn: props.today }),
+    mutationFn: () => changeHabit(habit.id, { setAsideOn: props.today }),
     onSuccess: done,
   });
   const tooLong =
     overBy(name, MAX_HABIT_NAME_CHARS) > 0 || overBy(description, MAX_HABIT_DESCRIPTION_CHARS) > 0;
+  const { support, checkNow } = useSupport({
+    writing: [name, description],
+    cannotBeSent: mode === "edit" && cannotBeSent(name, description),
+  });
 
   return (
     <div className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
@@ -208,8 +216,8 @@ function Kept(props: {
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
+            checkNow();
             if (rename.isPending || tooLong || name.trim() === "") return;
-            props.onWritten([name, description]);
             rename.mutate();
           }}
         >
@@ -282,15 +290,16 @@ function Kept(props: {
           )}
         </>
       )}
+      <Support text={support} />
     </div>
   );
 }
 
-function SetAside({ habit }: { habit: Habit }) {
+function SetAside({ habit, today }: { habit: Habit; today: string }) {
   const queryClient = useQueryClient();
   const [deleting, setDeleting] = useState(false);
   const bringBack = useMutation({
-    mutationFn: () => changeHabit(habit.id, { archivedOn: null }),
+    mutationFn: () => changeHabit(habit.id, { bringBackOn: today }),
     onSuccess: () => refreshCheckIns(queryClient),
   });
   return (

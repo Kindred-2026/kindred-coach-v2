@@ -11,6 +11,7 @@ import type {
 } from "../shared/checkins.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
 import type { AppType } from "../worker/app.ts";
+import { forgetEverythingKept } from "./kept-draft.ts";
 
 /**
  * The typed API client. Route paths, request bodies and response shapes come from
@@ -87,6 +88,7 @@ export const EXPORT_URL = "/api/account/export";
 export async function deleteAccount(): Promise<void> {
   const res = await api.api.account.$delete();
   if (res.status !== 200) throw await toApiError(res);
+  forgetEverythingKept();
   window.location.assign((await res.json()).redirectTo);
 }
 
@@ -94,6 +96,7 @@ export async function deleteAccount(): Promise<void> {
 export async function signOut(): Promise<void> {
   const res = await api.auth.logout.$post();
   if (res.status !== 200) throw await toApiError(res);
+  forgetEverythingKept();
   window.location.assign((await res.json()).redirectTo);
 }
 
@@ -228,7 +231,14 @@ export async function addHabit(input: {
 
 export async function changeHabit(
   id: string,
-  changes: { name?: string; description?: string | null; archivedOn?: string | null },
+  changes: {
+    name?: string;
+    description?: string | null;
+    /** Set it aside from this day. */
+    setAsideOn?: string;
+    /** Bring it back from this day. */
+    bringBackOn?: string;
+  },
 ): Promise<Habit> {
   const res = await api.api.habits[":id"].$patch({ param: { id }, json: changes });
   if (res.status !== 200) throw await toApiError(res);

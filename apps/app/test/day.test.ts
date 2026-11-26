@@ -17,6 +17,9 @@ describe("a calendar day", () => {
       expect(isDay(good), good).toBe(true);
     }
     for (const bad of [
+      // Before anything could have been recorded; the database has no year 0 at all.
+      "0000-06-15",
+      "1899-12-31",
       "2026-02-30",
       "2025-02-29",
       "2026-13-01",
@@ -43,6 +46,16 @@ describe("a calendar day", () => {
     expect(addDays("2026-11-01", 1)).toBe("2026-11-02");
     expect(daysBetween("2026-03-07", "2026-03-09")).toBe(2);
     expect(daysBetween("2026-11-26", "2026-11-20")).toBe(-6);
+  });
+
+  it("in the evening in Canada is still today, though it is already tomorrow in UTC", () => {
+    // The tests run on Toronto time (vitest.config.ts): 22:30 on the 26th there.
+    const evening = new Date("2026-11-27T03:30:00Z");
+    expect(evening.toISOString().slice(0, 10)).toBe("2026-11-27");
+    expect(deviceDay(evening)).toBe("2026-11-26");
+    // And the hour after the clocks go back is the same date as the hour before.
+    expect(deviceDay(new Date("2026-11-01T05:30:00Z"))).toBe("2026-11-01");
+    expect(deviceDay(new Date("2026-11-01T06:30:00Z"))).toBe("2026-11-01");
   });
 
   it("on a device is the date its own clock shows, not the date in UTC", () => {

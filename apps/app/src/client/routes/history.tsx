@@ -33,7 +33,11 @@ export function History() {
         {history.isPending ? (
           <Loading />
         ) : history.data === undefined ? (
-          <LoadProblem what="your earlier days" onRetry={() => void history.refetch()} />
+          <LoadProblem
+            what="your earlier days"
+            error={history.error}
+            onRetry={() => void history.refetch()}
+          />
         ) : days.length === 0 ? (
           <p className="text-stone-600 dark:text-stone-400">Nothing was recorded before today.</p>
         ) : (

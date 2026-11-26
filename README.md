@@ -103,6 +103,11 @@ The morning check-in, the evening reflection, gratitude and habits
   row keyed by habit and day, so it cannot be counted twice, and unticking deletes it.
 - **A day can be filled in or changed for seven days, and deleted at any time.** Nobody
   has to delete their account to remove something they wrote.
+- **A form always opens on what the server has now**, never on a copy another screen
+  loaded earlier (`useDayForWriting`). Saving replaces the whole entry, so a form opened
+  on an old copy could wipe what was written meanwhile on another device.
+- **A habit set aside and brought back starts again from the day it came back.** The
+  days it was set aside are never counted as days it was due and not done.
 - **Nothing is answered for the person.** No question is required and none has a
   default, so every stored answer is one somebody gave. Choices from a list are checked
   by the server and again by the database.
@@ -113,7 +118,10 @@ The morning check-in, the evening reflection, gratitude and habits
   that, only the word patterns can read what is written in them. The screens run the
   patterns in the browser when Save is pressed and show the helplines beside the entry
   if they match, whether or not the save then works
-  (`src/shared/checkin-support.ts`). Nothing about the result is stored or logged.
+  (`src/shared/checkin-support.ts`, `useSupport` in `src/client/components/entry.tsx`).
+  They also run on writing that cannot be sent at all (an answer over its limit), and
+  when a form opens on the person's own earlier words. Nothing about the result is
+  stored or logged.
   Every check-in screen also shows 911 and 9-8-8 at the bottom, with the fact that
   nobody reads check-ins as they are written. **Whether check-ins should also go to the
   AI screen is a decision for the owner and the clinical reviewer**: it would catch what
@@ -171,7 +179,9 @@ These exist because the first version broke each of them.
   speaks the real protocol (`apps/app/test/fake-auth0.ts`) and talk to a fake Anthropic
   API that does the same (`apps/app/test/fake-anthropic.ts`); nothing is switched off.
 - **Logs carry ids and codes only.** Never message text, emails or health data. Saving,
-  changing and deleting check-ins writes no log line at all.
+  changing and deleting check-ins writes no log line. A check-in request that fails
+  writes the same `request.failed` line as any other, with the day and any id left out
+  of the path.
   Cloudflare stores logs outside Canada. `console` is banned by the linter; use
   `src/worker/log.ts`. Error messages from the database and from Anthropic can quote
   what a person typed, so they are never logged: use `describeError` or

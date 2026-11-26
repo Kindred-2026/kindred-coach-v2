@@ -58,7 +58,11 @@ export function Patterns({ today }: { today: string }) {
         {progress.isPending ? (
           <Loading />
         ) : progress.data === undefined ? (
-          <LoadProblem what="your recent days" onRetry={() => void progress.refetch()} />
+          <LoadProblem
+            what="your recent days"
+            error={progress.error}
+            onRetry={() => void progress.refetch()}
+          />
         ) : (
           <Drawn progress={progress.data} />
         )}
@@ -175,7 +179,10 @@ function Chart(props: {
           gridTemplateColumns: `max-content repeat(${days.length}, minmax(0, 1fr))`,
           gridTemplateRows: `${props.rows} ${labelRow}`,
         }}
-        onPointerLeave={() => setActive(null)}
+        // A finger cannot hover: after a tap the day stays read out until another is tapped.
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse") setActive(null);
+        }}
       >
         {props.gutter}
         {props.behind}
@@ -276,10 +283,13 @@ function Ladder<T extends string>(props: {
 
 /** One column per day: how much of what there was to do got done. */
 function HabitColumns({ days }: { days: ProgressDay[] }) {
-  // Today is still open, so it is left out of the total until something is done.
-  const counted = days.filter((day, index) => index < days.length - 1 || day.habitsDone > 0);
-  const kept = counted.reduce((sum, day) => sum + day.habitsKept, 0);
-  const done = counted.reduce((sum, day) => sum + day.habitsDone, 0);
+  // Today is still open: what has been done today counts, and what has not been done
+  // yet is not held against the person. The same rule as each habit's own count.
+  const today = days.at(-1);
+  const earlier = days.slice(0, -1);
+  const doneToday = today?.habitsDone ?? 0;
+  const kept = earlier.reduce((sum, day) => sum + day.habitsKept, 0) + doneToday;
+  const done = earlier.reduce((sum, day) => sum + day.habitsDone, 0) + doneToday;
 
   if (days.every((day) => day.habitsKept === 0)) {
     return (

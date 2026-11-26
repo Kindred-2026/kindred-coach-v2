@@ -42,8 +42,10 @@ export function Privacy() {
             Your check-ins, each kept under the day you wrote it for: the morning check-in (how
             clear your mind is, the small things you mean to do, a note), the evening reflection
             (how the day was, what went well, what was hard, your intention for tomorrow), what you
-            were grateful for, and your habits with the days you ticked them. These are information
-            about your wellbeing, and may be about your health.
+            were grateful for, and your habits (each one's name, a note about why it matters if you
+            add one, the day it started, the day you set it aside) with the days you ticked them.
+            With each of these we keep the time it was written and last changed. These are
+            information about your wellbeing, and may be about your health.
           </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
@@ -70,8 +72,15 @@ export function Privacy() {
           Your check-ins are not sent to any AI model, and the coach cannot see them. They are
           stored in the database and shown only to you. When you save one, the same word patterns
           the coach uses are run on what you wrote, on your own device, and crisis helplines are
-          shown beside it if they match. The result is not sent anywhere or kept, and no person
-          reads your check-ins.
+          shown beside it if they match. The result is not sent anywhere or kept. Nobody reads your
+          check-ins as you write them, and nobody at Kindred Coach looks at them unless you ask us
+          to, for example to correct something.
+        </p>
+        <p>
+          If you are signed out, or asked to agree to new terms, while you are part-way through
+          writing something, what you had written is kept in that browser tab so that it is still
+          there when you come back. It stays on your device, and is removed once it has been shown
+          to you again or when you sign out.
         </p>
         <p>
           Every message you send to the coach is first checked automatically, by word patterns and

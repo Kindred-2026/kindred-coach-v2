@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router";
-import { supportFor } from "../../shared/checkin-support.ts";
 import {
   type DayRecord,
   MAX_ENTRY_CHARS,
@@ -13,9 +12,9 @@ import {
   MOODS,
   type Mood,
 } from "../../shared/checkins.ts";
-import { deviceDay, isDay } from "../../shared/day.ts";
+import { addDays, DAYS_OPEN_FOR_CHANGES, deviceDay, isDay } from "../../shared/day.ts";
 import { deleteEntry, type EntryKind, saveEvening, saveGratitude, saveMorning } from "../api.ts";
-import { AlwaysThere, CrisisSupport } from "../components/crisis-support.tsx";
+import { AlwaysThere } from "../components/crisis-support.tsx";
 import {
   Choices,
   dangerButton,
@@ -27,10 +26,13 @@ import {
   overBy,
   quietButton,
   SaveProblem,
+  Support,
   TextAnswer,
+  useSupport,
 } from "../components/entry.tsx";
-import { longDay, refreshCheckIns, shortDay, useDay, useNow } from "../days.ts";
+import { longDay, refreshCheckIns, shortDay, useDayForWriting, useNow } from "../days.ts";
 import { forgetKeptDraft, keepDraft, readKeptDraft } from "../kept-draft.ts";
+import { useProfile } from "../session.ts";
 import { NotFound } from "./not-found.tsx";
 
 /*
@@ -42,7 +44,10 @@ import { NotFound } from "./not-found.tsx";
  * - Nothing is filled in for the person, and no question has to be answered.
  * - Saving again for the same day changes the entry; it can also be deleted.
  * - When what was written has worrying words in it, the helplines are shown beside it
- *   as soon as Save is pressed, whether or not the save then works.
+ *   as soon as Save is pressed, whether or not the save then works. They are also
+ *   shown for an answer too long to save, and when the form opens on earlier words
+ *   of the person's own that match.
+ * - A form never opens on a copy of the day loaded earlier by another screen.
  */
 
 /** `T` is the entry as the form holds it: text answers are "" until something is typed. */
@@ -56,6 +61,8 @@ interface EntrySpec<T extends object> {
   stored: (record: DayRecord) => T | null;
   /** Everything the person typed, for the word patterns. */
   writing: (value: T) => string[];
+  /** What the form shows back from another entry: last night's intention, the morning's goals. */
+  carried: (record: DayRecord) => (string | null)[];
   tooLong: (value: T) => boolean;
   isEmpty: (value: T) => boolean;
   save: (day: string, value: T) => Promise<unknown>;
@@ -77,7 +84,10 @@ function EntryPage<T extends object>({ spec }: { spec: EntrySpec<T> }) {
 
 function Entry<T extends object>(props: { spec: EntrySpec<T>; day: string; today: string }) {
   const { spec, day, today } = props;
-  const record = useDay(day);
+  // Read from the server every time a form is opened, never from what another screen
+  // loaded earlier. A form opened on an old copy would look empty for an entry written
+  // meanwhile on another device, and saving it would replace that entry.
+  const record = useDayForWriting(day);
 
   return (
     <div className="mx-auto max-w-xl">
@@ -95,7 +105,7 @@ function Entry<T extends object>(props: { spec: EntrySpec<T>; day: string; today
         {record.isPending ? (
           <Loading />
         ) : record.data === undefined ? (
-          <LoadProblem what="this day" onRetry={() => void record.refetch()} />
+          <LoadProblem what="this day" error={record.error} onRetry={() => void record.refetch()} />
         ) : (
           <EntryForm spec={spec} day={day} record={record.data} />
         )}
@@ -114,11 +124,13 @@ function EntryForm<T extends object>(props: {
 }) {
   const { spec, day, record } = props;
   const queryClient = useQueryClient();
-  const draftKey = `kindred.entry.${spec.kind}.${day}`;
+  // Named for the person as well as the entry, so that it can only ever be shown back
+  // to whoever wrote it.
+  const draftKey = `kindred.entry.${useProfile().id}.${spec.kind}.${day}`;
 
   // Set once, when the form first appears. Reading the day again in the background
   // must not replace what is being typed.
-  const [value, setValue] = useState<T>(() => {
+  const [opened] = useState<T>(() => {
     const kept = readKeptDraft(draftKey);
     if (kept !== null) {
       try {
@@ -129,10 +141,9 @@ function EntryForm<T extends object>(props: {
     }
     return spec.stored(record) ?? spec.empty;
   });
+  const [value, setValue] = useState<T>(opened);
   useEffect(() => forgetKeptDraft(draftKey), [draftKey]);
 
-  // Once shown, the helplines stay for as long as the page does.
-  const [support, setSupport] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<"saved" | "deleted" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [emptyNotice, setEmptyNotice] = useState(false);
@@ -141,6 +152,7 @@ function EntryForm<T extends object>(props: {
     mutationFn: () => spec.save(day, value),
     onSuccess: () => {
       setOutcome("saved");
+      forgetKeptDraft(draftKey);
       return refreshCheckIns(queryClient);
     },
   });
@@ -156,9 +168,14 @@ function EntryForm<T extends object>(props: {
 
   const exists = spec.stored(record) !== null;
   const tooLong = spec.tooLong(value);
-  // An answer over its limit is never sent, so nothing else will read it.
-  const shownSupport = support ?? (tooLong ? supportFor(spec.writing(value)) : null);
   const busy = save.isPending || remove.isPending;
+  const { support, checkNow } = useSupport({
+    writing: spec.writing(value),
+    // An answer over its limit is never sent, so pressing Save will not read it.
+    cannotBeSent: tooLong,
+    // The person's own earlier words, which this screen shows back to them.
+    shownBack: [...spec.writing(opened), ...spec.carried(record)],
+  });
 
   const change = (next: T) => {
     setValue(next);
@@ -210,6 +227,7 @@ function EntryForm<T extends object>(props: {
           </p>
         )}
         {stored !== null && <div className="mt-6 space-y-4">{spec.read(stored)}</div>}
+        <Support text={support} />
         {deleteControls}
       </div>
     );
@@ -221,7 +239,7 @@ function EntryForm<T extends object>(props: {
         event.preventDefault();
         if (busy || tooLong) return;
         // Before anything is sent, so that it does not depend on the answer.
-        setSupport((shown) => shown ?? supportFor(spec.writing(value)));
+        checkNow();
         if (spec.isEmpty(value)) {
           setEmptyNotice(true);
           return;
@@ -230,13 +248,12 @@ function EntryForm<T extends object>(props: {
         save.mutate();
       }}
     >
-      <div className="space-y-6">{spec.fields(value, change, record)}</div>
+      {/* Not while it is being saved: what was typed then would not be in what was sent. */}
+      <fieldset disabled={busy} className="min-w-0 space-y-6">
+        {spec.fields(value, change, record)}
+      </fieldset>
 
-      {shownSupport !== null && (
-        <div className="mt-6">
-          <CrisisSupport text={shownSupport} />
-        </div>
-      )}
+      <Support text={support} />
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <button type="submit" className={mainButton} disabled={busy || tooLong}>
@@ -244,7 +261,7 @@ function EntryForm<T extends object>(props: {
         </button>
         {outcome === "saved" && (
           <p role="status" className="text-sm">
-            Saved. You can change it for a week.
+            Saved. It can be changed until {shortDay(addDays(day, DAYS_OPEN_FOR_CHANGES))}.
           </p>
         )}
         {outcome === "deleted" && (
@@ -320,6 +337,7 @@ const MORNING: EntrySpec<MorningForm> = {
       note: text(morning.note),
     },
   writing: (value) => [...value.goals, value.note],
+  carried: (record) => [record.previous.intention],
   tooLong: (value) =>
     overBy(value.note, MAX_ENTRY_CHARS) > 0 ||
     value.goals.some((goal) => overBy(goal, MAX_GOAL_CHARS) > 0),
@@ -413,6 +431,7 @@ const EVENING: EntrySpec<EveningForm> = {
       intention: text(evening.intention),
     },
   writing: (value) => [value.wentWell, value.wasHard, value.intention],
+  carried: (record) => record.morning?.goals ?? [],
   tooLong: (value) =>
     [value.wentWell, value.wasHard, value.intention].some(
       (written) => overBy(written, MAX_ENTRY_CHARS) > 0,
@@ -487,6 +506,7 @@ const GRATITUDE: EntrySpec<GratitudeForm> = {
   empty: { content: "" },
   stored: ({ gratitude }) => gratitude && { content: gratitude.content },
   writing: (value) => [value.content],
+  carried: () => [],
   tooLong: (value) => overBy(value.content, MAX_ENTRY_CHARS) > 0,
   isEmpty: (value) => value.content.trim() === "",
   save: (day, value) => saveGratitude(day, value.content),

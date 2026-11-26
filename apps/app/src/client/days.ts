@@ -19,13 +19,36 @@ export const progressKey = (today: string, range: ProgressRange) =>
 export const refreshCheckIns = (queryClient: QueryClient) =>
   queryClient.invalidateQueries({ queryKey: [CHECK_INS] });
 
+/**
+ * A day as the Today page and the day pages show it. Read again whenever the person
+ * comes back to the tab, so that what was done on another device shows up and the
+ * suggested next step is not advice about something already done.
+ */
 export const useDay = (day: string) =>
-  useQuery({ queryKey: dayKey(day), queryFn: () => fetchDay(day) });
+  useQuery({ queryKey: dayKey(day), queryFn: () => fetchDay(day), refetchOnWindowFocus: true });
+
+export const dayForWritingKey = (day: string) => [CHECK_INS, "writing", day] as const;
+
+/**
+ * A day as a form opens on it: always read from the server first, and forgotten as
+ * soon as the form is closed, so that a form can never open on an old copy.
+ */
+export const useDayForWriting = (day: string) =>
+  useQuery({
+    queryKey: dayForWritingKey(day),
+    queryFn: () => fetchDay(day),
+    staleTime: 0,
+    gcTime: 0,
+  });
 
 export const useHabits = () => useQuery({ queryKey: habitsKey, queryFn: listHabits });
 
 export const useProgress = (today: string, range: ProgressRange) =>
-  useQuery({ queryKey: progressKey(today, range), queryFn: () => fetchProgress(today, range) });
+  useQuery({
+    queryKey: progressKey(today, range),
+    queryFn: () => fetchProgress(today, range),
+    refetchOnWindowFocus: true,
+  });
 
 /**
  * The date and the hour on this device, kept current. A page left open overnight, or

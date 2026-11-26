@@ -30,3 +30,18 @@ export function keepDraft(key: string, draft: string): void {
     // Storage can be switched off. The draft is then lost, as it would have been.
   }
 }
+
+/**
+ * Removes everything kept in this tab. Called when the person signs out or deletes
+ * their account, so that nothing they wrote is left behind for whoever uses the tab next.
+ */
+export function forgetEverythingKept(): void {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith("kindred.")) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Nothing to forget.
+  }
+}

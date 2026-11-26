@@ -6,7 +6,7 @@ import {
   morningCheckIns,
 } from "@kindred/db";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type DayRecord,
   type Habit,
@@ -15,6 +15,7 @@ import {
   MAX_ENTRY_CHARS,
   MAX_GOAL_CHARS,
   MAX_HABIT_NAME_CHARS,
+  MAX_HABITS,
   type PastDay,
   type Progress,
 } from "../src/shared/checkins.ts";
@@ -39,12 +40,25 @@ const NOT_YET = addDays(TODAY, 3);
 const MORNING = { mentalLoad: "scattered", goals: ["Drink a glass of water"], note: null };
 const EVENING = { mood: "okay", wentWell: "Lunch outside", wasHard: null, intention: null };
 
+// A string that appears nowhere else, to prove what a person wrote goes nowhere it should not.
+const PRIVATE = "zebra-quartz-private-thought";
+
 let h: Harness;
+const logged: string[] = [];
 
 beforeAll(async () => {
   h = await createHarness();
 });
-beforeEach(() => h.reset());
+beforeEach(async () => {
+  await h.reset();
+  logged.length = 0;
+  for (const level of ["info", "warn", "error"] as const) {
+    vi.spyOn(console, level).mockImplementation((...parts: unknown[]) => {
+      logged.push(parts.map(String).join(" "));
+    });
+  }
+});
+afterEach(() => vi.restoreAllMocks());
 afterAll(() => h.close());
 
 async function signedIn(identity = ALEX): Promise<Browser> {
@@ -164,7 +178,16 @@ describe("a day", () => {
 
   it("must be a real date", async () => {
     const browser = await signedIn();
-    for (const bad of ["today", "2026-02-30", "2026-13-01", "26-11-2026", "2026-1-5"]) {
+    // The last two are dates the database cannot hold: it has no year 0.
+    for (const bad of [
+      "today",
+      "2026-02-30",
+      "2026-13-01",
+      "26-11-2026",
+      "2026-1-5",
+      "0000-06-15",
+      "0001-01-01",
+    ]) {
       expect((await browser.request(`/api/days/${bad}`)).status, bad).toBe(404);
       expect((await browser.send("PUT", `/api/days/${bad}/morning`, MORNING)).status, bad).toBe(
         404,
@@ -194,6 +217,7 @@ describe("a day", () => {
 
     // An entry from longer ago, as if written at the time.
     const id = await userId();
+    await h.db.insert(morningCheckIns).values({ userId: id, day: LONG_AGO, note: "Old note" });
     await h.db.insert(eveningReflections).values({ userId: id, day: LONG_AGO, mood: "rough" });
     await h.db.insert(gratitudeEntries).values({ userId: id, day: LONG_AGO, content: "Old" });
 
@@ -213,9 +237,11 @@ describe("a day", () => {
     expect((await day(browser, LONG_AGO)).evening?.mood).toBe("rough");
 
     // Deleting what was written is never refused.
+    expect((await browser.send("DELETE", `/api/days/${LONG_AGO}/morning`)).status).toBe(200);
     expect((await browser.send("DELETE", `/api/days/${LONG_AGO}/evening`)).status).toBe(200);
     expect((await browser.send("DELETE", `/api/days/${LONG_AGO}/gratitude`)).status).toBe(200);
     const after = await day(browser, LONG_AGO);
+    expect(after.morning).toBeNull();
     expect(after.evening).toBeNull();
     expect(after.gratitude).toBeNull();
   });
@@ -341,6 +367,27 @@ describe("the morning check-in", () => {
       eveningDone: true,
       intention: null,
     });
+  });
+});
+
+describe("two first saves for the same day at the same moment", () => {
+  it("both succeed and leave one entry, for each kind of entry", async () => {
+    const browser = await signedIn();
+    for (const [path, body, table] of [
+      ["morning", MORNING, morningCheckIns],
+      ["evening", EVENING, eveningReflections],
+      ["gratitude", { content: "Tea" }, gratitudeEntries],
+    ] as const) {
+      const results = await Promise.all([
+        browser.send("PUT", `/api/days/${TODAY}/${path}`, body),
+        browser.send("PUT", `/api/days/${TODAY}/${path}`, body),
+      ]);
+      expect(
+        results.map((res) => res.status),
+        path,
+      ).toEqual([200, 200]);
+      expect(await h.db.select().from(table), path).toHaveLength(1);
+    }
   });
 });
 
@@ -546,7 +593,7 @@ describe("habits", () => {
     await browser.send("PUT", `/api/days/${YESTERDAY}/habits/${walk.id}`);
     await browser.send("PUT", `/api/days/${TODAY}/habits/${walk.id}`);
 
-    const aside = await browser.send("PATCH", `/api/habits/${walk.id}`, { archivedOn: TODAY });
+    const aside = await browser.send("PATCH", `/api/habits/${walk.id}`, { setAsideOn: TODAY });
     expect(((await aside.json()) as { habit: Habit }).habit.archivedOn).toBe(TODAY);
     expect(await h.db.select().from(habitChecks)).toHaveLength(2);
 
@@ -559,9 +606,150 @@ describe("habits", () => {
     const tick = await browser.send("PUT", `/api/days/${TODAY}/habits/${walk.id}`);
     expect(await errorCode(tick)).toBe("habit_not_kept");
 
-    const back = await browser.send("PATCH", `/api/habits/${walk.id}`, { archivedOn: null });
+    const back = await browser.send("PATCH", `/api/habits/${walk.id}`, { bringBackOn: TODAY });
     expect(((await back.json()) as { habit: Habit }).habit.archivedOn).toBeNull();
     expect((await day(browser)).habits.map((habit) => habit.name)).toEqual(["Walk"]);
+  });
+
+  it("brought back start again from that day, so the days set aside are not days missed", async () => {
+    const browser = await signedIn();
+    const start = addDays(TODAY, -6);
+    const id = await userId();
+    // Kept from six days ago, done on the first two days, set aside four days ago.
+    const [row] = await h.db
+      .insert(habits)
+      .values({ userId: id, name: "Walk", startedOn: start, archivedOn: addDays(TODAY, -4) })
+      .returning();
+    if (!row) throw new Error("expected a habit");
+    await h.db.insert(habitChecks).values([
+      { habitId: row.id, userId: id, day: start },
+      { habitId: row.id, userId: id, day: addDays(TODAY, -5) },
+    ]);
+
+    // While it is set aside: the days after it was set aside have nothing to do.
+    let week = await progress(browser, 7);
+    expect(week.days.map((d) => [d.habitsDone, d.habitsKept])).toEqual([
+      [1, 1],
+      [1, 1],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+
+    const back = await browser.send("PATCH", `/api/habits/${row.id}`, { bringBackOn: TODAY });
+    expect(((await back.json()) as { habit: Habit }).habit).toMatchObject({
+      startedOn: TODAY,
+      archivedOn: null,
+    });
+
+    // Brought back: the same days still have nothing to do, and the ticks are still there.
+    week = await progress(browser, 7);
+    expect(week.days.map((d) => [d.habitsDone, d.habitsKept])).toEqual([
+      [1, 1],
+      [1, 1],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 1],
+    ]);
+    expect(week.habits).toMatchObject([{ name: "Walk", doneDays: 2, keptDays: 2 }]);
+    // A day it was set aside is not offered for ticking, and cannot be ticked.
+    expect((await day(browser, YESTERDAY)).habits).toEqual([]);
+    const tick = await browser.send("PUT", `/api/days/${YESTERDAY}/habits/${row.id}`);
+    expect(await errorCode(tick)).toBe("habit_not_kept");
+
+    // Set aside and brought back on the same day, nothing was missed: the start stays.
+    await browser.send("PATCH", `/api/habits/${row.id}`, { setAsideOn: TODAY });
+    const again = await browser.send("PATCH", `/api/habits/${row.id}`, { bringBackOn: TODAY });
+    expect(((await again.json()) as { habit: Habit }).habit.startedOn).toBe(TODAY);
+  });
+
+  it("set aside still count for the earlier days they were being kept, done or not", async () => {
+    const browser = await signedIn();
+    const walk = await habitSince(addDays(TODAY, -2), "Walk");
+    await browser.send("PUT", `/api/days/${YESTERDAY}/habits/${walk.id}`);
+    await browser.send("PATCH", `/api/habits/${walk.id}`, { setAsideOn: TODAY });
+
+    // Two days ago it was being kept and was not done: that is still what the day says.
+    const week = await progress(browser, 7);
+    expect(week.days.slice(-3).map((d) => [d.habitsDone, d.habitsKept])).toEqual([
+      [0, 1],
+      [1, 1],
+      [0, 0],
+    ]);
+    expect((await day(browser, addDays(TODAY, -2))).habits).toEqual([
+      { id: walk.id, name: "Walk", description: null, done: false },
+    ]);
+  });
+
+  it("can be set aside or brought back only from a day that could be today, never before they started", async () => {
+    const browser = await signedIn();
+    const walk = await addHabit(browser, "Walk");
+    for (const body of [
+      { setAsideOn: LONG_AGO },
+      { setAsideOn: NOT_YET },
+      { bringBackOn: LONG_AGO },
+      { setAsideOn: TODAY, bringBackOn: TODAY },
+    ]) {
+      const res = await browser.send("PATCH", `/api/habits/${walk.id}`, body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(
+      (await browser.send("PATCH", `/api/habits/${walk.id}`, { setAsideOn: "soon" })).status,
+    ).toBe(400);
+
+    // A device a day behind the one that added the habit: set aside from its start, not before it.
+    const tomorrow = addDays(TODAY, 1);
+    const later = await habitSince(tomorrow, "Stretch");
+    const aside = await browser.send("PATCH", `/api/habits/${later.id}`, { setAsideOn: TODAY });
+    expect(aside.status).toBe(200);
+    expect(((await aside.json()) as { habit: Habit }).habit.archivedOn).toBe(tomorrow);
+  });
+
+  it("a device with the wrong date is told so, not told the name is wrong", async () => {
+    const browser = await signedIn();
+    const add = await browser.send("POST", "/api/habits", {
+      name: "Walk",
+      description: null,
+      startedOn: LONG_AGO,
+    });
+    expect(add.status).toBe(400);
+    expect(await errorCode(add)).toBe("not_today");
+    const walk = await addHabit(browser, "Walk");
+    const aside = await browser.send("PATCH", `/api/habits/${walk.id}`, { setAsideOn: NOT_YET });
+    expect(await errorCode(aside)).toBe("not_today");
+    const charts = await browser.request(`/api/progress?today=${LONG_AGO}&days=7`);
+    expect(await errorCode(charts)).toBe("not_today");
+    // A request that is wrong in some other way is still just unreadable.
+    const noName = await browser.send("POST", "/api/habits", {
+      name: "",
+      description: null,
+      startedOn: TODAY,
+    });
+    expect(await errorCode(noName)).toBe("invalid_request");
+  });
+
+  it("are limited in total as well, counting those set aside", async () => {
+    const browser = await signedIn();
+    const id = await userId();
+    await h.db.insert(habits).values(
+      Array.from({ length: MAX_HABITS }, (_, i) => ({
+        userId: id,
+        name: `Old habit ${i}`,
+        startedOn: TODAY,
+        archivedOn: TODAY,
+      })),
+    );
+    const res = await browser.send("POST", "/api/habits", {
+      name: "One more",
+      description: null,
+      startedOn: TODAY,
+    });
+    expect(res.status).toBe(409);
+    expect(await errorCode(res)).toBe("too_many");
   });
 
   it("deleted take their history with them", async () => {
@@ -601,9 +789,9 @@ describe("habits", () => {
     const list = (await (await browser.request("/api/habits")).json()) as { habits: Habit[] };
     const first = list.habits[0];
     if (!first) throw new Error("expected a habit");
-    await browser.send("PATCH", `/api/habits/${first.id}`, { archivedOn: TODAY });
+    await browser.send("PATCH", `/api/habits/${first.id}`, { setAsideOn: TODAY });
     await addHabit(browser, "One more");
-    const back = await browser.send("PATCH", `/api/habits/${first.id}`, { archivedOn: null });
+    const back = await browser.send("PATCH", `/api/habits/${first.id}`, { bringBackOn: TODAY });
     expect(back.status).toBe(409);
     expect(await errorCode(back)).toBe("too_many_kept");
   });
@@ -631,10 +819,59 @@ describe("someone else's check-ins", () => {
     expect(await history.json()).toEqual({ days: [], nextBefore: null });
     expect(await progress(sam)).toMatchObject({ checkIns: { current: 0, longest: 0 }, habits: [] });
 
-    // Sam's own writes and deletes for the same day leave Alex's alone.
-    await sam.send("PUT", `/api/days/${TODAY}/morning`, { ...MORNING, note: "Sam's" });
+    // Nor is any of it in Sam's download.
+    const download = (await (await sam.request("/api/account/export")).json()) as Record<
+      string,
+      unknown[]
+    >;
+    for (const table of [
+      "morning_check_ins",
+      "evening_reflections",
+      "gratitude_entries",
+      "habits",
+      "habit_checks",
+    ]) {
+      expect(download[table], table).toEqual([]);
+    }
+
+    // Sam's own deletes for the same day leave Alex's alone.
+    await sam.send("DELETE", `/api/days/${TODAY}/morning`);
     await sam.send("DELETE", `/api/days/${TODAY}/evening`);
     await sam.send("DELETE", `/api/days/${TODAY}/gratitude`);
+    expect(await day(alex)).toMatchObject({
+      morning: MORNING,
+      evening: EVENING,
+      gratitude: { content: "Alex's own" },
+    });
+
+    // Once Sam has an entry of their own, Sam's history and charts hold that and nothing of Alex's.
+    await sam.send("PUT", `/api/days/${TODAY}/morning`, {
+      ...MORNING,
+      mentalLoad: null,
+      note: "Sam's",
+    });
+    const own = await sam.request(`/api/history?before=${addDays(TODAY, 1)}`);
+    expect(await own.json()).toEqual({
+      days: [
+        {
+          day: TODAY,
+          morning: { ...MORNING, mentalLoad: null, note: "Sam's" },
+          evening: null,
+          gratitude: null,
+          habitsDone: [],
+        },
+      ],
+      nextBefore: null,
+    });
+    expect((await progress(sam)).days.at(-1)).toEqual({
+      day: TODAY,
+      checkedIn: true,
+      mentalLoad: null,
+      mood: null,
+      gratitude: false,
+      habitsDone: 0,
+      habitsKept: 0,
+    });
     expect(await day(alex)).toMatchObject({
       morning: MORNING,
       evening: EVENING,
@@ -711,6 +948,7 @@ describe("past days", () => {
     });
     expect((await browser.request("/api/history")).status).toBe(400);
     expect((await browser.request("/api/history?before=soon")).status).toBe(400);
+    expect((await browser.request("/api/history?before=0000-06-15")).status).toBe(400);
   });
 });
 
@@ -831,7 +1069,7 @@ describe("streaks and the days behind them", () => {
     });
 
     // Set aside: gone from the list of streaks, but the days it was done still show.
-    await browser.send("PATCH", `/api/habits/${walk.id}`, { archivedOn: TODAY });
+    await browser.send("PATCH", `/api/habits/${walk.id}`, { setAsideOn: TODAY });
     week = await progress(browser, 7);
     expect(week.habits.map((habit) => habit.name)).toEqual(["Water"]);
     expect(week.days.at(-1)).toMatchObject({ habitsDone: 1, habitsKept: 2 });
@@ -914,6 +1152,23 @@ describe("what the database itself refuses", () => {
         .insert(eveningReflections)
         .values({ userId: id, day: TODAY, wasHard: "x".repeat(MAX_ENTRY_CHARS + 1) }),
     );
+    const long = "x".repeat(MAX_ENTRY_CHARS + 1);
+    await refused(h.db.insert(morningCheckIns).values({ userId: id, day: TODAY, note: long }));
+    await refused(
+      h.db.insert(eveningReflections).values({ userId: id, day: TODAY, wentWell: long }),
+    );
+    await refused(
+      h.db.insert(eveningReflections).values({ userId: id, day: TODAY, intention: long }),
+    );
+    await refused(h.db.insert(gratitudeEntries).values({ userId: id, day: TODAY, content: long }));
+    await refused(
+      h.db.insert(habits).values({ userId: id, name: "x".repeat(101), startedOn: TODAY }),
+    );
+    await refused(
+      h.db
+        .insert(habits)
+        .values({ userId: id, name: "Walk", description: "x".repeat(501), startedOn: TODAY }),
+    );
     await refused(h.db.insert(gratitudeEntries).values({ userId: id, day: TODAY, content: "" }));
     await refused(h.db.insert(habits).values({ userId: id, name: "", startedOn: TODAY }));
     await refused(
@@ -921,5 +1176,50 @@ describe("what the database itself refuses", () => {
         .insert(habits)
         .values({ userId: id, name: "Walk", startedOn: TODAY, archivedOn: YESTERDAY }),
     );
+  });
+});
+
+describe("what a person writes in a check-in", () => {
+  it("is not sent to any AI model and is not logged, whatever is done with it", async () => {
+    const browser = await signedIn();
+    logged.length = 0;
+    const walk = await addHabit(browser, `Walk ${PRIVATE}`);
+    await browser.send("PATCH", `/api/habits/${walk.id}`, { description: PRIVATE });
+    await browser.send("PUT", `/api/days/${TODAY}/habits/${walk.id}`);
+    await browser.send("PUT", `/api/days/${TODAY}/morning`, { ...MORNING, note: PRIVATE });
+    await browser.send("PUT", `/api/days/${TODAY}/evening`, { ...EVENING, wasHard: PRIVATE });
+    await browser.send("PUT", `/api/days/${TODAY}/gratitude`, { content: PRIVATE });
+    await day(browser);
+    await progress(browser);
+    await browser.request(`/api/history?before=${addDays(TODAY, 1)}`);
+    await browser.send("DELETE", `/api/days/${TODAY}/morning`);
+    await browser.send("DELETE", `/api/habits/${walk.id}`);
+
+    // Not one log line for any of it, and no call to the model provider.
+    expect(logged).toEqual([]);
+    expect(h.anthropic.calls).toHaveLength(0);
+
+    // The coach is not shown it either: a message sent afterwards carries none of it.
+    await h.say(browser, "Hello");
+    expect(h.anthropic.calls.length).toBeGreaterThan(0);
+    expect(JSON.stringify(h.anthropic.calls.map((call) => call.body))).not.toContain(PRIVATE);
+  });
+
+  it("when a request fails, the log line names neither the day nor the habit", async () => {
+    const browser = await signedIn();
+    const walk = await addHabit(browser, "Walk");
+    logged.length = 0;
+    // The table is locked away for a moment, so the tick fails as a broken database would.
+    await h.db.execute(sql`alter table habit_checks rename to habit_checks_away`);
+    try {
+      const res = await browser.send("PUT", `/api/days/${TODAY}/habits/${walk.id}`);
+      expect(res.status).toBe(500);
+    } finally {
+      await h.db.execute(sql`alter table habit_checks_away rename to habit_checks`);
+    }
+    const line = logged.join("\n");
+    expect(line).toContain('"path":"/api/days/:day/habits/:id"');
+    expect(line).not.toContain(TODAY);
+    expect(line).not.toContain(walk.id);
   });
 });

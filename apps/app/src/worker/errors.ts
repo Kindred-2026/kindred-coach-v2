@@ -21,8 +21,11 @@ export function logRequestFailure(c: Context<AppEnv>, err: unknown): void {
   log.error("request.failed", {
     requestId: c.var.requestId,
     method: c.req.method,
-    // Without ids: which conversation a request was about is nobody's business in the logs.
-    path: c.req.path.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/gi, ":id"),
+    // Without ids or dates: which conversation, which habit or which day's check-in a
+    // request was about is nobody's business in the logs.
+    path: c.req.path
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/gi, ":id")
+      .replace(/\/\d{4}-\d{2}-\d{2}(?=\/|$)/g, "/:day"),
     ...describeError(err),
   });
 }

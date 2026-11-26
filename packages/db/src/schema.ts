@@ -186,8 +186,9 @@ export const chatUsage = pgTable(
  * save for the same day changes the first and can never sit beside it.
  *
  * Answers that are a choice from a fixed list carry a CHECK, and so does the length of
- * each piece of writing, so nothing else can be stored whatever the server code allows.
- * (A CHECK passes when the column is empty.)
+ * each longer piece of writing, so nothing else can be stored in those whatever the
+ * server code allows. (A CHECK passes when the column is empty.) The small things to do
+ * in a morning check-in are limited to three here; the server limits how long each is.
  */
 
 /** The morning check-in. Every answer is optional; an entry with none is not stored. */
@@ -279,7 +280,8 @@ export const habits = pgTable(
     name: text().notNull(),
     description: text(),
     // The first day it counts for, and the day it was set aside (it does not count
-    // for that day or any after). Both are the date on the person's device.
+    // for that day or any after). Both are the date on the person's device. A habit
+    // brought back after being set aside starts again from the day it came back.
     startedOn: date("started_on", { mode: "string" }).notNull(),
     archivedOn: date("archived_on", { mode: "string" }),
     createdAt: timestamptz("created_at").notNull().defaultNow(),

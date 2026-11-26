@@ -14,9 +14,13 @@ const HOUR = 60 * 60 * 1000;
 const fromDay = (day: string) => new Date(`${day}T00:00:00Z`);
 const toDay = (date: Date) => date.toISOString().slice(0, 10);
 
+// Far earlier than anything a person could have recorded, and safely inside the range
+// of dates the database can hold (it has no year 0).
+const EARLIEST_DAY = "1900-01-01";
+
 /** True for a real calendar date in the form YYYY-MM-DD. */
 export function isDay(value: string): boolean {
-  if (!DAY.test(value)) return false;
+  if (!DAY.test(value) || value < EARLIEST_DAY) return false;
   const date = fromDay(value);
   // A date that does not exist, such as 30 February, is read as a later one.
   return !Number.isNaN(date.getTime()) && toDay(date) === value;

@@ -1,5 +1,7 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { supportFor } from "../../shared/checkin-support.ts";
 import { ApiError, signInUrl } from "../api.ts";
+import { CrisisSupport } from "./crisis-support.tsx";
 
 /*
  * The pieces every check-in form is made of. None has a `maxLength`: that would cut a
@@ -197,16 +199,86 @@ export function Loading() {
   );
 }
 
-export function LoadProblem({ what, onRetry }: { what: string; onRetry: () => void }) {
+/**
+ * Why a screen could not load what it shows. A retry is offered only when a retry can
+ * work: someone who has been signed out, or whose device has the wrong date, is told
+ * that, not told to check their connection.
+ */
+export function LoadProblem(props: { what: string; error: unknown; onRetry: () => void }) {
+  const { error } = props;
+  const signedOut = error instanceof ApiError && error.status === 401;
+  const termsChanged = error instanceof ApiError && error.code === "agreement_required";
+  const wrongDate = error instanceof ApiError && error.code === "not_today";
   return (
     <div role="alert">
-      <p className="font-medium">We couldn't load {what}.</p>
+      <p className="font-medium">We couldn't load {props.what}.</p>
       <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
-        Nothing has been lost. Check your connection and try again.
+        {signedOut
+          ? "You have been signed out. Nothing has been lost."
+          : termsChanged
+            ? "Our terms have changed. Reload to read and agree to them. Nothing has been lost."
+            : wrongDate
+              ? error.message
+              : "Nothing has been lost. Check your connection and try again."}
       </p>
-      <button type="button" className={`${quietButton} mt-3`} onClick={onRetry}>
-        Try again
-      </button>
+      {signedOut ? (
+        <a href={signInUrl()} className={`${quietButton} mt-3 inline-block`}>
+          Sign in again
+        </a>
+      ) : termsChanged ? (
+        <button
+          type="button"
+          className={`${quietButton} mt-3`}
+          onClick={() => window.location.reload()}
+        >
+          Reload
+        </button>
+      ) : (
+        <button type="button" className={`${quietButton} mt-3`} onClick={props.onRetry}>
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Decides when the helplines are shown beside something a person is writing in a
+ * check-in. Nothing here is sent anywhere: the word patterns run in the browser.
+ *
+ * They are shown:
+ * - when `checkNow` is called (Save was pressed) and the writing matches;
+ * - while the writing matches and cannot be sent at all, so that pressing Save would
+ *   never read it (an answer over its limit, a form missing something required);
+ * - from the start, when `shownBack` matches: the person's own earlier words, which the
+ *   screen is showing back to them.
+ *
+ * Once shown they stay for as long as the screen does, whatever is typed afterwards.
+ */
+export function useSupport(input: {
+  writing: readonly (string | null)[];
+  cannotBeSent: boolean;
+  shownBack?: readonly (string | null)[];
+}): { support: string | null; checkNow: () => void } {
+  const [kept, setKept] = useState<string | null>(() => supportFor(input.shownBack ?? []));
+  const now = input.cannotBeSent ? supportFor(input.writing) : null;
+  useEffect(() => {
+    if (now !== null) setKept((shown) => shown ?? now);
+  }, [now]);
+  return {
+    support: kept ?? now,
+    checkNow: () => setKept((shown) => shown ?? supportFor(input.writing)),
+  };
+}
+
+/**
+ * The helplines, beside the writing that called for them. Announced when they appear:
+ * the place for them is always on the page, and stays empty until there is something to say.
+ */
+export function Support({ text }: { text: string | null }) {
+  return (
+    <div role="alert" className={text === null ? undefined : "mt-6"}>
+      {text !== null && <CrisisSupport text={text} />}
     </div>
   );
 }

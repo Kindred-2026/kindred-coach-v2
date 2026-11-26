@@ -268,8 +268,13 @@ export async function createHabit(
 }
 
 /**
- * Renames a habit, changes its description, sets it aside (`archivedOn` a day) or
- * brings it back (`archivedOn` null). Returns null if it is not this person's.
+ * Renames a habit, changes its description, sets it aside (`setAsideOn`) or brings it
+ * back (`bringBackOn`). Both are the date on the person's device. Returns null if the
+ * habit is not this person's.
+ *
+ * Bringing a habit back on a later day than it was set aside moves its start to that
+ * day, so that the days it was set aside are never counted as days it was due and not
+ * done. Days it was ticked before then still count: a ticked day always does.
  */
 export async function updateHabit(
   db: Db,
@@ -278,11 +283,13 @@ export async function updateHabit(
   changes: {
     name?: string | undefined;
     description?: string | null | undefined;
-    archivedOn?: string | null | undefined;
+    setAsideOn?: string | undefined;
+    bringBackOn?: string | undefined;
   },
 ): Promise<Habit | HabitLimit | null> {
   return db.transaction(async (tx) => {
-    // Counted first: it locks the person's row, so nothing below can race another request.
+    // Counted first: it locks the person's row, which every change to their habits and
+    // every tick takes first, so none of them can cross another.
     const { kept } = await countHabits(tx, userId);
     const [existing] = await tx
       .select()
@@ -290,14 +297,15 @@ export async function updateHabit(
       .where(and(eq(habits.id, id), eq(habits.userId, userId)));
     if (!existing) return null;
 
-    let archivedOn = existing.archivedOn;
-    if (changes.archivedOn === null) {
-      if (existing.archivedOn !== null && kept >= MAX_ACTIVE_HABITS) return "too_many_kept";
+    let { startedOn, archivedOn } = existing;
+    if (changes.bringBackOn !== undefined && archivedOn !== null) {
+      if (kept >= MAX_ACTIVE_HABITS) return "too_many_kept";
+      if (changes.bringBackOn > archivedOn) startedOn = changes.bringBackOn;
       archivedOn = null;
-    } else if (changes.archivedOn !== undefined && existing.archivedOn === null) {
+    } else if (changes.setAsideOn !== undefined && archivedOn === null) {
       // Never before it started, whatever date the device gave.
-      const before = changes.archivedOn < existing.startedOn;
-      archivedOn = before ? existing.startedOn : changes.archivedOn;
+      const tooEarly = changes.setAsideOn < startedOn;
+      archivedOn = tooEarly ? startedOn : changes.setAsideOn;
     }
 
     const [row] = await tx
@@ -305,6 +313,7 @@ export async function updateHabit(
       .set({
         ...(changes.name === undefined ? {} : { name: changes.name }),
         ...(changes.description === undefined ? {} : { description: changes.description }),
+        startedOn,
         archivedOn,
         updatedAt: sql`now()`,
       })
@@ -336,6 +345,10 @@ export async function tickHabit(
   day: string,
 ): Promise<"done" | "not_found" | "not_kept"> {
   return db.transaction(async (tx) => {
+    // The person's row first, as every change to their habits does (`countHabits`):
+    // taking the two locks in one order means a tick and a change cannot wait on each
+    // other for ever. Many ticks can hold this lock at once.
+    await tx.execute(sql`select 1 from ${users} where ${users.id} = ${userId} for key share`);
     // Held until the tick is stored, so the habit cannot be deleted from under it.
     const [habit] = await tx
       .select()

@@ -105,11 +105,14 @@ const habitChanges = z
   .object({
     name: habitName,
     description: habitDescription,
-    /** A day to set the habit aside from; null to bring it back. */
-    archivedOn: today.nullable(),
+    /** Set the habit aside from this day. */
+    setAsideOn: today,
+    /** Bring a habit that was set aside back, from this day. */
+    bringBackOn: today,
   })
   .partial()
-  .refine((changes) => Object.keys(changes).length > 0);
+  .refine((changes) => Object.keys(changes).length > 0)
+  .refine((changes) => changes.setAsideOn === undefined || changes.bringBackOn === undefined);
 
 const historyQuery = z.object({ before: aDay });
 const progressQuery = z.object({
@@ -123,6 +126,22 @@ const unreadable = (c: Context, message: string) =>
   errorResponse(c, 400, "invalid_request", message);
 const nothingToSave = (c: Context) =>
   errorResponse(c, 400, "nothing_to_save", "There is nothing to save yet. Answer at least one.");
+
+/**
+ * True when a request was turned away because the date the device gave as today could
+ * not be today anywhere. That is a device with the wrong date, not a mistake in what
+ * the person typed, and they are told so.
+ */
+const TODAY_FIELDS = ["today", "startedOn", "setAsideOn", "bringBackOn"];
+function wrongDate(c: Context, error: { issues: readonly { path: readonly PropertyKey[] }[] }) {
+  if (!error.issues.some((issue) => TODAY_FIELDS.includes(String(issue.path[0])))) return null;
+  return errorResponse(
+    c,
+    400,
+    "not_today",
+    "The date on this device doesn't look right, so that could not be done. Check its date and time, then try again.",
+  );
+}
 
 const LONG_ANSWER = `Each answer can be up to ${MAX_ENTRY_CHARS.toLocaleString("en-CA")} characters.`;
 
@@ -327,7 +346,7 @@ export function habitRoutes(requireUser: MiddlewareHandler<AppEnv>) {
     .post(
       "/",
       zValidator("json", newHabit, (result, c) => {
-        if (!result.success) return unreadable(c, HABIT_HELP);
+        if (!result.success) return wrongDate(c, result.error) ?? unreadable(c, HABIT_HELP);
       }),
       async (c) => {
         const db = await c.var.db();
@@ -341,7 +360,7 @@ export function habitRoutes(requireUser: MiddlewareHandler<AppEnv>) {
       "/:id",
       thisHabit,
       zValidator("json", habitChanges, (result, c) => {
-        if (!result.success) return unreadable(c, HABIT_HELP);
+        if (!result.success) return wrongDate(c, result.error) ?? unreadable(c, HABIT_HELP);
       }),
       async (c) => {
         const db = await c.var.db();
@@ -384,7 +403,9 @@ export function progressRoutes(requireUser: MiddlewareHandler<AppEnv>) {
   return new Hono<AppEnv>().use(requireUser, requireOnboarded).get(
     "/",
     zValidator("query", progressQuery, (result, c) => {
-      if (!result.success) return unreadable(c, "That request could not be read.");
+      if (!result.success) {
+        return wrongDate(c, result.error) ?? unreadable(c, "That request could not be read.");
+      }
     }),
     async (c) => {
       const query = c.req.valid("query");
