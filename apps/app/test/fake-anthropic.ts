@@ -28,7 +28,19 @@ type ReplyOutcome =
   /** Part of the reply arrives damaged, as on a bad connection. */
   | "garbled";
 
-export type ScreenOutcome = "none" | "crisis" | "overloaded" | "nonsense" | "refusal" | "rejected";
+export type ScreenOutcome =
+  | "none"
+  | "crisis"
+  | "overloaded"
+  /** Answers in ordinary words, not with the verdict asked for. */
+  | "nonsense"
+  /** Declines, with nothing in the answer. */
+  | "refusal"
+  /** Declines, and says so in words. */
+  | "refusal_text"
+  /** Stops part-way through the verdict. */
+  | "cut_short"
+  | "rejected";
 
 /** The message the safety screen was asked to judge, taken from a request to it. */
 // biome-ignore lint/suspicious/noExplicitAny: a JSON request body
@@ -84,6 +96,9 @@ export function createFakeAnthropic() {
       return invalid("messages: at least one message is required");
     }
     if (body.messages[0].role !== "user") return invalid("messages: first message must be user");
+    if (body.messages.at(-1).role !== "user") {
+      return invalid("This model does not support assistant message prefill");
+    }
     for (const key of ["temperature", "top_p", "top_k"]) {
       if (key in body) return invalid(`${key} is not supported on this model`);
     }
@@ -122,15 +137,21 @@ export function createFakeAnthropic() {
     if (outcome === "overloaded") return apiError(529, "overloaded_error", "Overloaded");
     if (outcome === "rejected") return quotingError(body);
     const text =
-      outcome === "nonsense" ? "I think this is fine" : JSON.stringify({ risk: outcome });
-    const refused = outcome === "refusal";
+      outcome === "nonsense"
+        ? "I think this is fine"
+        : outcome === "refusal_text"
+          ? "I can't help with that."
+          : outcome === "cut_short"
+            ? '{"risk":'
+            : JSON.stringify({ risk: outcome });
+    const refused = outcome === "refusal" || outcome === "refusal_text";
     return json({
       id: "msg_screen",
       type: "message",
       role: "assistant",
       model: body.model,
-      content: refused ? [] : [{ type: "text", text }],
-      stop_reason: refused ? "refusal" : "end_turn",
+      content: outcome === "refusal" ? [] : [{ type: "text", text }],
+      stop_reason: refused ? "refusal" : outcome === "cut_short" ? "max_tokens" : "end_turn",
       stop_sequence: null,
       usage: { input_tokens: 120, output_tokens: 6 },
     });

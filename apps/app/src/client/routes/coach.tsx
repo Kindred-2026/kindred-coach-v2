@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { type ChatEvent, type ChatMessage, MAX_MESSAGE_CHARS } from "../../shared/chat.ts";
-import { CRISIS_MESSAGE, HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
-import { screenText } from "../../shared/screen.ts";
+import {
+  type ChatProblem,
+  crisisForUnsendable,
+  overLimitBy,
+  problemFromEvent,
+  problemFromFailure,
+} from "../../shared/chat-problem.ts";
+import { HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
 import {
   ApiError,
   type ConversationSummary,
@@ -28,17 +34,31 @@ interface Turn {
   reply: string;
 }
 
-/** Something that went wrong, as shown under the conversation. */
-interface Problem {
-  text: string;
-  /**
-   * The crisis message to show with it, when the server found signs of danger but
-   * could not save its answer, or when a message that could not be sent has worrying
-   * words in it. Whatever failed, the helplines still appear.
-   */
-  crisis: string | null;
-  /** True when signing in again is what will fix it. */
-  signedOut: boolean;
+/*
+ * Signing in again, or reloading to agree to new terms, leaves the page. What was in
+ * the message box is kept in this tab for the way back, and removed once it is read.
+ */
+const KEPT_DRAFT = "kindred.draft";
+function keptDraft(): string {
+  try {
+    return sessionStorage.getItem(KEPT_DRAFT) ?? "";
+  } catch {
+    return "";
+  }
+}
+function keepDraft(draft: string): void {
+  try {
+    if (draft.trim() !== "") sessionStorage.setItem(KEPT_DRAFT, draft);
+  } catch {
+    // Storage can be switched off. The draft is then lost, as it was before.
+  }
+}
+function forgetKeptDraft(): void {
+  try {
+    sessionStorage.removeItem(KEPT_DRAFT);
+  } catch {
+    // Nothing to forget.
+  }
 }
 
 /**
@@ -62,11 +82,10 @@ export function Coach() {
   });
   const messages = activeId === null ? [] : (thread.data ?? []);
 
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(keptDraft);
+  useEffect(forgetKeptDraft, []);
   const [turn, setTurn] = useState<Turn | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const report = (text: string, crisis: string | null = null, signedOut = false) =>
-    setProblem({ text, crisis, signedOut });
+  const [problem, setProblem] = useState<ChatProblem | null>(null);
   const busy = turn !== null;
 
   const append = (id: string, message: ChatMessage) =>
@@ -101,18 +120,20 @@ export function Coach() {
           // tab. Show what is on record now, where that message is being answered.
           if (event.data.code === "superseded" && id !== null) {
             await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
-          } else if (event.data.code === "crisis_unsaved") {
-            // Signs of danger, and the answer could not be saved. It is shown anyway.
+          } else {
+            // If the message itself was not saved, give the words back.
             if (!stored && outgoing !== null) {
               setDraft((typed) => (typed === "" ? outgoing : typed));
             }
-            report("We couldn't save this part of the conversation.", event.data.message);
-          } else {
-            report(event.data.message);
+            setProblem(problemFromEvent(event.data.code, event.data.message));
           }
         }
       }
-      if (!finished) report("The reply was interrupted. You can ask for it again.");
+      if (!finished) {
+        setProblem(
+          problemFromEvent("interrupted", "The reply was interrupted. You can ask for it again."),
+        );
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === "already_answered" && id !== null) {
         // The reply arrived after all (for example it finished after the page was closed).
@@ -121,19 +142,13 @@ export function Coach() {
         // Nothing was saved, so give the words back instead of losing them.
         // Unless they have already started on something else.
         if (!stored && outgoing !== null) setDraft((typed) => (typed === "" ? outgoing : typed));
-        // The server never judged this message: it was turned away first (signed out,
-        // terms changed, a fault) or never arrived. The word patterns need no server,
-        // so they are run here, and worrying words still bring up the helplines.
-        const worrying = !stored && outgoing !== null && screenText(outgoing) !== "clear";
-        const signedOut = err instanceof ApiError && err.status === 401;
-        report(
-          signedOut
-            ? "You have been signed out, so your message was not sent."
-            : err instanceof ApiError
-              ? err.message
-              : "We couldn't reach Kindred Coach. Check your connection and try again.",
-          worrying ? CRISIS_MESSAGE : null,
-          signedOut,
+        setProblem(
+          problemFromFailure(
+            err instanceof ApiError
+              ? { status: err.status, code: err.code, message: err.message }
+              : { status: null, code: null, message: null },
+            stored ? null : outgoing,
+          ),
         );
       }
     } finally {
@@ -142,8 +157,9 @@ export function Coach() {
     }
   }
 
-  // Counted the way the server counts, so the two agree on what is too long.
-  const tooLongBy = Math.max(0, draft.trim().length - MAX_MESSAGE_CHARS);
+  const tooLongBy = overLimitBy(draft);
+  // A draft that is too long is never sent, so the server never judges it.
+  const unsendableCrisis = useMemo(() => crisisForUnsendable(draft), [draft]);
 
   function send() {
     const content = draft.trim();
@@ -171,9 +187,12 @@ export function Coach() {
   // helplines off the screen.
   if (list.isPending || (activeId !== null && thread.isPending)) {
     return (
-      <p role="status" className="text-stone-500">
-        Loading…
-      </p>
+      <div>
+        <p role="status" className="text-stone-500">
+          Loading…
+        </p>
+        <AlwaysThere />
+      </div>
     );
   }
   if (list.data === undefined || (activeId !== null && thread.data === undefined)) {
@@ -193,6 +212,7 @@ export function Coach() {
         >
           Try again
         </button>
+        <AlwaysThere />
       </div>
     );
   }
@@ -252,16 +272,29 @@ export function Coach() {
           {problem.crisis !== null && <CrisisSupport text={problem.crisis} />}
           <p className="text-sm text-red-700 dark:text-red-400">
             {problem.text}{" "}
-            {problem.signedOut && (
-              <a href={signInUrl()} className="underline">
+            {problem.fix === "sign_in" && (
+              <a href={signInUrl()} className="underline" onClick={() => keepDraft(draft)}>
                 Sign in again
               </a>
             )}
+            {problem.fix === "reload" && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  keepDraft(draft);
+                  window.location.reload();
+                }}
+              >
+                Reload
+              </button>
+            )}
           </p>
-          {/* No reply is coming, so the two numbers anyone can use go with the news. */}
-          {problem.crisis === null && !problem.text.includes(HELPLINES_IN_BRIEF) && (
-            <p className="text-sm">{HELPLINES_IN_BRIEF}</p>
+          {problem.fix !== null && draft.trim() !== "" && (
+            <p className="text-sm">What you have written will still be in the box afterwards.</p>
           )}
+          {/* No reply is coming, so the two numbers anyone can use go with the news. */}
+          {problem.helplines && <p className="text-sm">{HELPLINES_IN_BRIEF}</p>}
         </div>
       )}
       {unanswered && activeId !== null && (
@@ -322,15 +355,19 @@ export function Coach() {
           </button>
         </div>
         {tooLongBy > 0 && (
-          <p
-            id={`${inputId}-too-long`}
-            role="status"
-            className="mt-2 text-sm text-red-700 dark:text-red-400"
-          >
-            That is {tooLongBy.toLocaleString("en-CA")} characters over the limit of{" "}
-            {MAX_MESSAGE_CHARS.toLocaleString("en-CA")}. Nothing has been cut off. Shorten it, or
-            send it in parts.
-          </p>
+          <div id={`${inputId}-too-long`} className="mt-2 text-sm text-red-700 dark:text-red-400">
+            {/* The sentence that is announced does not change as the person types. */}
+            <p role="status">
+              That is over the limit of {MAX_MESSAGE_CHARS.toLocaleString("en-CA")} characters, so
+              it has not been sent. Nothing has been cut off. Shorten it, or send it in parts.
+            </p>
+            <p>{tooLongBy.toLocaleString("en-CA")} characters over.</p>
+          </div>
+        )}
+        {unsendableCrisis !== null && (
+          <div className="mt-2">
+            <CrisisSupport text={unsendableCrisis} />
+          </div>
         )}
         <AlwaysThere />
       </form>

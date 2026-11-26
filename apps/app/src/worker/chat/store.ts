@@ -349,10 +349,27 @@ export function modelWindow(rows: readonly Pick<Message, "role" | "content">[]):
   }));
 }
 
+/** Whether the coach may be asked to reply to a conversation as it stands. */
+export type CoachTurn =
+  /** Yes: with this history, in answer to this message (the newest one). */
+  | { kind: "ask"; history: ModelMessage[]; answering: Message }
+  /** No: a message in it is still waiting on the safety check. */
+  | { kind: "waiting" }
+  /**
+   * No: there is nothing to answer. The newest row is already a reply (`by`), or the
+   * conversation is empty because it was deleted.
+   */
+  | { kind: "answered"; by: Message | null };
+
 /**
- * What the coach may be shown of a conversation, or null while any message in it is
- * still waiting on the safety check. Every request to the coach is built through here.
+ * Decides whether the coach may be asked, and with what. Every request to the coach
+ * is built through here, so a message still waiting on the safety check cannot be
+ * shown to it, and it is never asked to reply to its own reply.
  */
-export function coachHistory(rows: readonly Message[]): ModelMessage[] | null {
-  return rows.some(isWaiting) ? null : modelWindow(rows);
+export function coachTurn(rows: readonly Message[]): CoachTurn {
+  if (rows.some(isWaiting)) return { kind: "waiting" };
+  const newest = rows.at(-1);
+  if (newest === undefined || newest.role !== "user")
+    return { kind: "answered", by: newest ?? null };
+  return { kind: "ask", history: modelWindow(rows), answering: newest };
 }

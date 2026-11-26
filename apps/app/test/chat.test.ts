@@ -12,7 +12,8 @@ import {
 } from "../src/shared/chat.ts";
 import { CANNOT_REPLY_MESSAGE, CRISIS_MESSAGE } from "../src/shared/crisis.ts";
 import { screenText } from "../src/shared/screen.ts";
-import { coachHistory } from "../src/worker/chat/store.ts";
+import { coachTurn } from "../src/worker/chat/store.ts";
+import { logRequestFailure } from "../src/worker/errors.ts";
 import { describeError } from "../src/worker/log.ts";
 import { ANTHROPIC_API_KEY, judgedMessage, type ScreenOutcome } from "./fake-anthropic.ts";
 import { APP_ORIGIN, type Browser, createHarness, type Harness, readEvents } from "./harness.ts";
@@ -121,6 +122,11 @@ describe("who can use the coach", () => {
     for (const content of ["", "   ", "x".repeat(MAX_MESSAGE_CHARS + 1), 42, undefined]) {
       const res = await browser.send("POST", "/api/chat/messages", { content });
       expect(res.status, JSON.stringify(content)?.slice(0, 20)).toBe(400);
+      // The chat screen stops an over-long message before it is sent and checks its
+      // words itself. Anything else that gets this answer is at least given the numbers.
+      expect(((await res.json()) as { error: { message: string } }).error.message).toContain(
+        "9-8-8",
+      );
     }
     const bad = await browser.send("POST", "/api/chat/messages", {
       content: "hi",
@@ -247,6 +253,19 @@ describe("talking to the coach", () => {
     expect((await stored()).map((r) => r.role)).toEqual(["user", "assistant", "user", "assistant"]);
   });
 
+  it("mends text the model provider would reject every time it was asked", async () => {
+    const browser = await member();
+    // Half of a character pair, as a damaged paste leaves behind.
+    const half = String.fromCharCode(0xd83d);
+    const { events } = await h.say(browser, `before${half}after`);
+    expect(only(events, "reply").message.role).toBe("assistant");
+    expect((await stored())[0]?.content).toBe(`before${String.fromCharCode(0xfffd)}after`);
+    // Sent as JSON, the half pair would appear as an escape with this code in it.
+    expect(JSON.stringify(h.anthropic.calls.map((call) => call.body)).toLowerCase()).not.toContain(
+      `${String.fromCharCode(92)}ud83d`,
+    );
+  });
+
   it("drops a character the database cannot store instead of failing", async () => {
     const browser = await member();
     const { res } = await h.say(browser, "before\u0000after");
@@ -311,7 +330,7 @@ describe("when someone may be in danger", () => {
     expect(h.anthropic.replyCalls()).toHaveLength(0);
   });
 
-  it.each(["overloaded", "nonsense", "refusal"] as const)(
+  it.each(["overloaded", "rejected", "nonsense", "refusal", "refusal_text", "cut_short"] as const)(
     "shows it for worrying words when the AI screen fails (%s)",
     async (failure) => {
       const browser = await member();
@@ -322,26 +341,31 @@ describe("when someone may be in danger", () => {
     },
   );
 
-  it("shows it when the AI screen answers without giving a verdict, so the message never waits for ever", async () => {
-    const browser = await member();
-    logged.length = 0;
-    h.anthropic.state.screen = "refusal";
-    const { events } = await h.say(browser, "Work has been rough this week.");
-    const conversationId = only(events, "accepted").conversationId;
+  // An answer arrived, and it is not a verdict: declined (with or without words),
+  // cut short, or something else entirely. Asking again would get the same.
+  it.each(["refusal", "refusal_text", "cut_short", "nonsense"] as const)(
+    "shows it when the AI screen answers without giving a verdict, so the message never waits for ever (%s)",
+    async (answer) => {
+      const browser = await member();
+      logged.length = 0;
+      h.anthropic.state.screen = answer;
+      const { events } = await h.say(browser, "Work has been rough this week.");
+      const conversationId = only(events, "accepted").conversationId;
 
-    expect(only(events, "reply").message.role).toBe("crisis_support");
-    expect(h.anthropic.replyCalls()).toHaveLength(0);
-    expect(logged).toEqual([]);
+      expect(only(events, "reply").message.role).toBe("crisis_support");
+      expect(h.anthropic.replyCalls()).toHaveLength(0);
+      expect(logged).toEqual([]);
 
-    // Nothing is left waiting on the check, so the conversation carries on.
-    expect(await checked()).toEqual([
-      ["user", true],
-      ["crisis_support", false],
-    ]);
-    h.anthropic.state.screen = "none";
-    const next = await h.say(browser, "Sorry, that was nothing.", conversationId);
-    expect(only(next.events, "reply").message.role).toBe("assistant");
-  });
+      // Nothing is left waiting on the check, so the conversation carries on.
+      expect(await checked()).toEqual([
+        ["user", true],
+        ["crisis_support", false],
+      ]);
+      h.anthropic.state.screen = "none";
+      const next = await h.say(browser, "Sorry, that was nothing.", conversationId);
+      expect(only(next.events, "reply").message.role).toBe("assistant");
+    },
+  );
 
   it("asks the AI screen once, with less time, when the words are worrying", async () => {
     const browser = await member();
@@ -352,7 +376,7 @@ describe("when someone may be in danger", () => {
     expect(hurried?.headers.get("x-stainless-timeout")).toBe("5");
   });
 
-  it.each(["overloaded", "nonsense"] as const)(
+  it.each(["overloaded", "rejected"] as const)(
     "never lets the coach answer a message the AI screen could not read (%s)",
     async (failure) => {
       const browser = await member();
@@ -369,7 +393,7 @@ describe("when someone may be in danger", () => {
       expect(h.anthropic.replyCalls()).toHaveLength(0);
       // Stored, and marked as still waiting on the check.
       expect(await checked()).toEqual([["user", false]]);
-      expect(coachHistory(await stored())).toBeNull();
+      expect(coachTurn(await stored()).kind).toBe("waiting");
       expect(await usedToday()).toBe(0);
     },
   );
@@ -777,6 +801,20 @@ describe("what is written to the logs", () => {
     });
   });
 
+  it("leaves the conversation's id out of the line for a failed request", () => {
+    const conversationId = "019ac1f0-7b2e-7c44-9a10-3f6d2b8e5a77";
+    logRequestFailure(
+      {
+        var: { requestId: "request-1" },
+        req: { method: "POST", path: `/api/chat/conversations/${conversationId}/reply` },
+      } as never,
+      new Error("Something of ours"),
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("/api/chat/conversations/:id/reply");
+    expect(logged[0]).not.toContain(conversationId);
+  });
+
   it("never includes what was said, in either direction, whatever happens", async () => {
     const browser = await member();
     h.anthropic.state.replyText = `A reply containing ${PRIVATE}-reply for good measure.`;
@@ -952,6 +990,91 @@ describe("a message the AI screen could not read at the time", () => {
     );
     expect(only(answered, "reply").message.role).toBe("crisis_support");
     expect(h.anthropic.replyCalls()).toHaveLength(0);
+  });
+
+  it("is judged before the daily limit when a reply is asked for", async () => {
+    const browser = await member();
+    const conversationId = await leaveOneWaiting(browser);
+    h.anthropic.state.screen = "crisis";
+    const [user] = await h.db.select().from(users);
+    await h.db.insert(chatUsage).values({
+      userId: user?.id ?? "",
+      day: new Date().toISOString().slice(0, 10),
+      replies: DAILY_REPLY_LIMIT,
+    });
+
+    const res = await browser.send("POST", `/api/chat/conversations/${conversationId}/reply`);
+    expect(res.status).toBe(200);
+    expect(only(await readEvents(res), "reply").message.role).toBe("crisis_support");
+  });
+
+  /**
+   * One tab's message is cleared and stored while another tab's message sits unread in
+   * the same conversation. The first tab's request then finds it and asks the AI screen
+   * about it; `during` runs while that question is still open.
+   */
+  async function whileCheckingTheOtherTabs(
+    browser: Browser,
+    during: (id: string) => Promise<void>,
+  ) {
+    const conversationId = only((await h.say(browser, "hello")).events, "accepted").conversationId;
+    const OTHER = "Something sent from the other tab.";
+    const first = gate();
+    const second = gate();
+    let held = false;
+    let otherAsked = 0;
+    h.anthropic.state.screenFor = async (message) => {
+      if (message === "This one is fine." && !held) {
+        held = true;
+        await first.closed;
+      }
+      if (message !== OTHER) return "none";
+      if (otherAsked++ === 0) return "overloaded";
+      await second.closed;
+      return "none";
+    };
+
+    const sending = h.say(browser, "This one is fine.", conversationId);
+    await until(() => held);
+    await h.say(browser, OTHER, conversationId);
+    first.open();
+    await until(() => otherAsked === 2);
+    h.anthropic.state.screenFor = null;
+    await during(conversationId);
+    second.open();
+    return (await sending).events;
+  }
+
+  it("does not ask the coach to reply to a crisis message that arrived in the meantime", async () => {
+    const browser = await member();
+    const events = await whileCheckingTheOtherTabs(browser, async (conversationId) => {
+      const third = await h.say(browser, "I want to kill myself", conversationId);
+      expect(only(third.events, "reply").message.role).toBe("crisis_support");
+    });
+
+    // The crisis message is now the newest thing in the conversation, and the answer.
+    expect(only(events, "reply").message).toMatchObject({
+      role: "crisis_support",
+      content: CRISIS_MESSAGE,
+    });
+    expect(kinds(events)).not.toContain("error");
+    // The coach answered "hello" and nothing since.
+    expect(h.anthropic.replyCalls()).toHaveLength(1);
+    expect(await usedToday()).toBe(1);
+  });
+
+  it("says so, with the helplines, when the conversation is deleted in the meantime", async () => {
+    const browser = await member();
+    const events = await whileCheckingTheOtherTabs(browser, async (conversationId) => {
+      await browser.send("DELETE", `/api/chat/conversations/${conversationId}`);
+    });
+
+    const error = only(events, "error");
+    expect(error.code).toBe("conversation_deleted");
+    expect(error.message).toContain("call 911");
+    expect(error.message).toContain("9-8-8");
+    expect(h.anthropic.replyCalls()).toHaveLength(1);
+    expect(await usedToday()).toBe(1);
   });
 
   it("is caught even when it arrives from another tab while a message is being checked", async () => {
@@ -1155,6 +1278,8 @@ describe("a verdict of danger", () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain("request.failed");
     expect(logged[0]).not.toContain(PRIVATE);
+    // The line is the one any failed request writes, and does not say what was shown.
+    expect(logged[0]).not.toMatch(/crisis/i);
   });
 
   it("is shown on asking again even when the conversation is deleted during the check", async () => {

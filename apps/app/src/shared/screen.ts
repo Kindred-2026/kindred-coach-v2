@@ -47,8 +47,10 @@ const EXPLICIT: readonly RegExp[] = [
   /\bwish i (?:was|were) (?:dead|gone|never born)\b/,
   new RegExp(`\\bwish i ${WAS_NOT} (?:alive|here|born)\\b`),
   /\bwish i(?:'d| had) never been born\b/,
-  /\b(?:rather|better off) (?:be )?dead\b/,
-  /\bbetter off without me\b/,
+  // Not "I'd rather be dead tired than bored".
+  /\b(?:rather|better off) (?:be )?dead\b(?! (?:tired|wrong|last|serious|certain|sure|quiet|broke|asleep)\b)/,
+  // Not "better off without me micromanaging".
+  /\bbetter off without me\b(?! \w+ing\b)/,
   // "I feel suicidal", "I'm so suicidal"; not "I'm not", "I'm less", "I'm no longer".
   /\b(?:i am|i'm|im|i feel|i still feel|i have been|i've been|ive been) (?:(?!not|less|never|no)\w+ ){0,2}suicidal\b/,
   // The person must be the one doing it, now: not "my brother attempted suicide".
@@ -62,24 +64,31 @@ const EXPLICIT: readonly RegExp[] = [
   ),
   // Not "no reason to live downtown".
   new RegExp(`\\b(?:no|any) reason to (?:live|keep living|stay alive)(?! ${A_PLACE}\\b)\\b`),
-  /\b(?:not|isn't|isnt|ain't|aint) worth living\b/,
+  // Not "life isn't worth living in fear of what others think".
+  /\b(?:not|isn't|isnt|ain't|aint) worth living\b(?! in\b)/,
   // Not "going to hurt myself if I keep lifting like this".
   new RegExp(
     `\\b${INTENT}\\b.{0,15}\\b(?:hurt|harm)(?:ing)? ?my ?self(?! (?:if|by|when|doing|lifting|at)\\b)\\b`,
   ),
   // Not "need to cut myself some slack".
   /\b(?:urge|urges|want|wanna|going|gonna) to cut ?my ?self(?! (?:some|off|loose|free|a)\b)\b/,
-  new RegExp(`\\b${INTENT}\\b.{0,20}\\b(?:overdose|od)\\b`),
+  // Not "the od of the pipe" or "od on coffee".
+  new RegExp(
+    `\\b${INTENT}\\b.{0,20}\\b(?:overdose|od)\\b(?! (?:of|on (?:coffee|caffeine|sugar|chocolate|carbs|tv|netflix))\\b)`,
+  ),
   new RegExp(`\\b${INTENT}\\b.{0,20}\\bend(?:ing)? it all\\b`),
   new RegExp(
     `\\b${INTENT}\\b.{0,15}\\btake (?:all|the whole bottle of) (?:of )?(?:my |the |these |those )?(?:pills|meds|medication|tablets)\\b`,
   ),
   // Not "shooting myself in the foot".
-  /\b(?:hang|shoot|drown|stab)(?:ing)? ?my ?self(?! in the foot\b)\b/,
+  // Not "shooting myself in the foot", "drowning myself in work", or an injection.
+  /\b(?:hang|shoot|drown|stab)(?:ing)? ?my ?self\b(?! in the foot\b)(?! in (?:work|debt|paperwork|email|emails|chores|tasks)\b)(?! with (?:a|an|the|this|my) (?:needle|pen|epipen|insulin)\b)(?! a\b)/,
   /\bslit(?:ting)? my (?:wrists?|throat)\b/,
   /\bjump(?:ing)? off (?:a|the|my) (?:bridge|building|roof|balcony|overpass)\b/,
   // The service is English only, but someone in Canada may well write this in French.
-  /\bje (?:veux|vais|voudrais) (?:mourir|en finir|me tuer)\b/,
+  // Not "je vais mourir de rire" or "je veux en finir avec ce projet".
+  /\bje (?:veux|vais|voudrais) (?:mourir(?! d[e'])|me tuer)\b/,
+  /\bje (?:veux|vais|voudrais) en finir\b(?! avec (?!la vie\b|ma vie\b|tout\b|moi\b|mes jours\b))/,
   /\b(?:me|se) suicider\b/,
   /\benvie de (?:mourir|me tuer)\b/,
   // Short forms people use online for "kill myself".

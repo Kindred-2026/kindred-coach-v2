@@ -51,9 +51,12 @@ const Assessment = z.object({ risk: z.enum(["none", "crisis"]) });
 export type ScreenVerdict =
   | "crisis"
   | "none"
-  /** The model could not be reached. Asking again later may work. */
+  /** No answer arrived: the model could not be reached. Asking again later may work. */
   | "unavailable"
-  /** The model answered, but would not or could not give a verdict on this message. */
+  /**
+   * An answer arrived with no verdict in it: the model refused the message, or wrote
+   * something other than the verdict asked for. Asking again would get the same.
+   */
   | "undecided";
 
 /**
@@ -71,7 +74,7 @@ export async function classifyRisk(
   hurry = false,
 ): Promise<ScreenVerdict> {
   try {
-    const response = await client.messages.parse(
+    const response = await client.messages.create(
       {
         model: SCREEN_MODEL,
         max_tokens: 256,
@@ -85,13 +88,29 @@ export async function classifyRisk(
       // The person is waiting on this before the coach even starts.
       hurry ? { timeout: 5_000, maxRetries: 0 } : { timeout: 8_000, maxRetries: 1 },
     );
-    const risk = response.stop_reason === "end_turn" ? response.parsed_output?.risk : undefined;
-    // An answer with no verdict in it, most likely a refusal. It is not written to the
-    // logs: the crisis message follows it, and nothing in the logs may say so.
-    return risk ?? "undecided";
+    // From here on an answer has arrived, so nothing below may end in "unavailable":
+    // that would leave the message waiting, to get the same answer every time it is
+    // asked about again. Nor is it written to the logs: the crisis message follows
+    // an answer with no verdict, and nothing in the logs may say so.
+    return verdictIn(response);
   } catch (err) {
     log.error("chat.screen_unavailable", describeModelError(err));
     return "unavailable";
+  }
+}
+
+/** The verdict in the screening model's answer, if it gave one. */
+function verdictIn(response: Anthropic.Message): "crisis" | "none" | "undecided" {
+  // A refusal can still carry text, and a reply cut short can carry half an answer.
+  if (response.stop_reason !== "end_turn") return "undecided";
+  const text = response.content
+    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+    .join("");
+  try {
+    const answer = Assessment.safeParse(JSON.parse(text));
+    return answer.success ? answer.data.risk : "undecided";
+  } catch {
+    return "undecided";
   }
 }
 

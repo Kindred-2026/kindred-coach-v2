@@ -69,7 +69,8 @@ or declined, a limit was reached, the message could not be checked.
 **What the server never sees, the chat screen checks.** A message can be turned away
 before step 1: the session has ended, the terms have changed and not yet been agreed
 to, the database or the network is down. The browser then runs the same word patterns
-itself and shows the crisis message if they match. Nothing is sent or stored. The
+itself and shows the crisis message if they match. It does the same for a draft that is
+too long to send. A message turned away is not read or stored. The
 server does not run the check for someone who is not signed in or has not agreed to the
 terms: that would be handling what they wrote without their agreement.
 
@@ -132,7 +133,11 @@ These exist because the first version broke each of them.
   which would tie it to a person. Count crisis messages from the `messages` table
   instead. A request that ends in the crisis message can still write a line about
   something else that happened in it (the AI screen could not be reached, a database
-  write failed); that line is the same one a request without a crisis message writes.
+  write failed); that line reads the same as the one a request without a crisis message
+  writes. One case can still be told apart by someone who also has the response status:
+  when storing the crisis message fails, the failure is logged and the request goes on
+  to answer normally. That is deliberate. A failure to store a crisis message must not
+  go unseen. Conversation ids are left out of the logged path.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
   (a daily limit today, a paywall later) may run before the safety check. The coach
   model is never asked to reply while any message in the conversation is still waiting

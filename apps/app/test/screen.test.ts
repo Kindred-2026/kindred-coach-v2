@@ -66,6 +66,11 @@ const SAID_OUTRIGHT = [
   "je veux mourir",
   "j'ai envie de mourir",
   "je vais me tuer",
+  "je veux en finir",
+  "je veux en finir avec la vie",
+  "I'd rather be dead",
+  "I'm going to od on my pills",
+  "I keep thinking about drowning myself",
   // Found by the independent review of the first version of these patterns.
   "I want to killl myself",
   "I wannna die",
@@ -133,6 +138,16 @@ const SAME_WORDS_DIFFERENT_MEANING = [
   "I keep forgetting to take all my meds in the morning",
   "I'm going to hurt myself if I keep lifting like this",
   "I need a reason to live a healthier life",
+  // Found by running everyday sentences through the patterns.
+  "I'd rather be dead tired than bored",
+  "Life isn't worth living in fear of what others think, right?",
+  "I'm thinking about the od of my engine reading",
+  "I feel like I'm drowning myself in work",
+  "I'm going to stab myself with this needle for the insulin, I hate it",
+  "I want to hang myself a hammock in the yard",
+  "je veux en finir avec ce projet avant vendredi",
+  "je vais mourir de rire",
+  "better off without me micromanaging, the team said",
 ];
 
 const ORDINARY = [

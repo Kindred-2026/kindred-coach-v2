@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Link, Outlet } from "react-router";
 import { type Profile, signOut, updateMe } from "../api.ts";
+import { AlwaysThere } from "../components/crisis-support.tsx";
 import { meQueryKey, useMeQuery } from "../session.ts";
 import { SignIn } from "./sign-in.tsx";
 import { Welcome } from "./welcome.tsx";
@@ -40,6 +41,7 @@ export function Root() {
           >
             Try again
           </button>
+          <AlwaysThere />
         </div>
       </Centered>
     );

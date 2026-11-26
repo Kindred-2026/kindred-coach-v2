@@ -21,7 +21,8 @@ export function logRequestFailure(c: Context<AppEnv>, err: unknown): void {
   log.error("request.failed", {
     requestId: c.var.requestId,
     method: c.req.method,
-    path: c.req.path,
+    // Without ids: which conversation a request was about is nobody's business in the logs.
+    path: c.req.path.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/gi, ":id"),
     ...describeError(err),
   });
 }

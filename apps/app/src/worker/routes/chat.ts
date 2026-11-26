@@ -22,7 +22,7 @@ import { coachSystemPrompt, type ScreenTurn } from "../chat/prompt.ts";
 import { assessAll } from "../chat/safety.ts";
 import {
   type Answer,
-  coachHistory,
+  coachTurn,
   countMessages,
   deleteConversation,
   findConversation,
@@ -55,6 +55,9 @@ const newMessage = z.object({
     .string()
     // The database cannot store this character, and it carries no meaning.
     .transform((text) => text.replaceAll("\u0000", ""))
+    // Half of a character pair, as a damaged paste can leave behind. The model provider
+    // rejects text containing one, and would reject it again every time it was asked.
+    .transform((text) => text.replace(/\p{Cs}/gu, String.fromCharCode(0xfffd)))
     .pipe(z.string().trim().min(1).max(MAX_MESSAGE_CHARS)),
   /** Left out for the first message of a new conversation. */
   conversationId: z.uuid().optional(),
@@ -211,8 +214,8 @@ export function chatRoutes(options: ChatOptions) {
   /**
    * Asks the coach model for a reply to the conversation as it stands and stores it.
    * Runs after the HTTP response has started, so it opens its own database connection.
-   * `history` must come from `coachHistory`, which refuses a conversation with a
-   * message still waiting on the safety check.
+   * `history` and `answering` must come from `coachTurn`, which refuses a conversation
+   * with a message still waiting on the safety check.
    */
   async function writeReply(
     c: AppContext,
@@ -347,7 +350,7 @@ export function chatRoutes(options: ChatOptions) {
               c,
               400,
               "invalid_request",
-              `Write a message of up to ${MAX_MESSAGE_CHARS} characters.`,
+              `Write a message of up to ${MAX_MESSAGE_CHARS} characters. ${HELPLINES_IN_BRIEF}`,
             );
           }
         }),
@@ -472,14 +475,19 @@ export function chatRoutes(options: ChatOptions) {
           const accepted = (send: Send) =>
             send("accepted", { conversationId: storedIn, message: toChatMessage(userMessage) });
 
-          const history = cleared.outcome === "clear" ? coachHistory(cleared.rows) : null;
-          if (history === null || history.length === 0) {
+          const turn = cleared.outcome === "clear" ? coachTurn(cleared.rows) : null;
+          if (turn?.kind !== "ask") {
             await refundReply(db, user.id, reservedOn).catch(() => undefined);
             return eventStream(c, async (send) => {
               await accepted(send);
               if (cleared.outcome === "crisis") await showCrisis(send, cleared.message);
-              else if (history === null) await notScreened(send);
-              else {
+              else if (turn?.kind !== "answered") await notScreened(send);
+              else if (turn.by !== null) {
+                // Another tab's message was answered in the moment between storing this
+                // one and reading the conversation back. That answer, most likely the
+                // crisis message, is the newest thing in the conversation: show it.
+                await send("reply", { message: toChatMessage(turn.by) });
+              } else {
                 // Cleared, and then deleted in another tab: there is nothing to answer.
                 await send("error", {
                   code: "conversation_deleted",
@@ -494,8 +502,8 @@ export function chatRoutes(options: ChatOptions) {
             await writeReply(c, send, {
               client,
               conversationId: storedIn,
-              answering: userMessage.id,
-              history,
+              answering: turn.answering.id,
+              history: turn.history,
               reservedOn,
             });
           });
@@ -524,12 +532,11 @@ export function chatRoutes(options: ChatOptions) {
           }
           if (cleared.outcome === "unscreened") return eventStream(c, notScreened);
 
-          const waiting = cleared.rows.at(-1);
-          if (waiting?.role !== "user") {
+          const turn = coachTurn(cleared.rows);
+          if (turn.kind === "waiting") return eventStream(c, notScreened);
+          if (turn.kind === "answered") {
             return errorResponse(c, 409, "already_answered", "That message already has a reply.");
           }
-          const history = coachHistory(cleared.rows);
-          if (history === null) return eventStream(c, notScreened);
 
           const reservedOn = await reserveReply(db, user.id);
           if (reservedOn === null) return dailyLimit(c);
@@ -538,8 +545,8 @@ export function chatRoutes(options: ChatOptions) {
             writeReply(c, send, {
               client,
               conversationId: id,
-              answering: waiting.id,
-              history,
+              answering: turn.answering.id,
+              history: turn.history,
               reservedOn,
             }),
           );
