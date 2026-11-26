@@ -61,7 +61,9 @@ export function Privacy() {
         <p>
           Every message you send to the coach is first checked automatically, by word patterns and
           by an AI model, for signs that you or someone else may be in danger. If it finds any, you
-          are shown crisis helplines in place of a reply. No person reviews the result.
+          are shown crisis helplines in place of a reply. No person reviews the result. We keep,
+          with each message, the time that check finished. If a message cannot be sent at all, the
+          word patterns are run on your own device, and nothing leaves it.
         </p>
       </Section>
 

@@ -66,6 +66,7 @@ export const USER_DATA_TABLES = {
         stopReason: messages.stopReason,
         inputTokens: messages.inputTokens,
         outputTokens: messages.outputTokens,
+        screenedAt: messages.screenedAt,
         createdAt: messages.createdAt,
       })
       .from(messages)

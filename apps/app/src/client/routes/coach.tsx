@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { type ChatEvent, type ChatMessage, MAX_MESSAGE_CHARS } from "../../shared/chat.ts";
+import { CRISIS_MESSAGE, HELPLINES_IN_BRIEF } from "../../shared/crisis.ts";
+import { screenText } from "../../shared/screen.ts";
 import {
   ApiError,
   type ConversationSummary,
@@ -9,6 +11,7 @@ import {
   listConversations,
   retryChatReply,
   sendChatMessage,
+  signInUrl,
 } from "../api.ts";
 import { AlwaysThere, CrisisSupport } from "../components/crisis-support.tsx";
 
@@ -23,6 +26,19 @@ interface Turn {
   /** What the person just sent, until the server confirms it is stored. */
   outgoing: string | null;
   reply: string;
+}
+
+/** Something that went wrong, as shown under the conversation. */
+interface Problem {
+  text: string;
+  /**
+   * The crisis message to show with it, when the server found signs of danger but
+   * could not save its answer, or when a message that could not be sent has worrying
+   * words in it. Whatever failed, the helplines still appear.
+   */
+  crisis: string | null;
+  /** True when signing in again is what will fix it. */
+  signedOut: boolean;
 }
 
 /**
@@ -48,7 +64,9 @@ export function Coach() {
 
   const [draft, setDraft] = useState("");
   const [turn, setTurn] = useState<Turn | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const report = (text: string, crisis: string | null = null, signedOut = false) =>
+    setProblem({ text, crisis, signedOut });
   const busy = turn !== null;
 
   const append = (id: string, message: ChatMessage) =>
@@ -83,12 +101,18 @@ export function Coach() {
           // tab. Show what is on record now, where that message is being answered.
           if (event.data.code === "superseded" && id !== null) {
             await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
+          } else if (event.data.code === "crisis_unsaved") {
+            // Signs of danger, and the answer could not be saved. It is shown anyway.
+            if (!stored && outgoing !== null) {
+              setDraft((typed) => (typed === "" ? outgoing : typed));
+            }
+            report("We couldn't save this part of the conversation.", event.data.message);
           } else {
-            setProblem(event.data.message);
+            report(event.data.message);
           }
         }
       }
-      if (!finished) setProblem("The reply was interrupted. You can ask for it again.");
+      if (!finished) report("The reply was interrupted. You can ask for it again.");
     } catch (err) {
       if (err instanceof ApiError && err.code === "already_answered" && id !== null) {
         // The reply arrived after all (for example it finished after the page was closed).
@@ -97,10 +121,19 @@ export function Coach() {
         // Nothing was saved, so give the words back instead of losing them.
         // Unless they have already started on something else.
         if (!stored && outgoing !== null) setDraft((typed) => (typed === "" ? outgoing : typed));
-        setProblem(
-          err instanceof ApiError
-            ? err.message
-            : "We couldn't reach Kindred Coach. Check your connection and try again.",
+        // The server never judged this message: it was turned away first (signed out,
+        // terms changed, a fault) or never arrived. The word patterns need no server,
+        // so they are run here, and worrying words still bring up the helplines.
+        const worrying = !stored && outgoing !== null && screenText(outgoing) !== "clear";
+        const signedOut = err instanceof ApiError && err.status === 401;
+        report(
+          signedOut
+            ? "You have been signed out, so your message was not sent."
+            : err instanceof ApiError
+              ? err.message
+              : "We couldn't reach Kindred Coach. Check your connection and try again.",
+          worrying ? CRISIS_MESSAGE : null,
+          signedOut,
         );
       }
     } finally {
@@ -109,9 +142,12 @@ export function Coach() {
     }
   }
 
+  // Counted the way the server counts, so the two agree on what is too long.
+  const tooLongBy = Math.max(0, draft.trim().length - MAX_MESSAGE_CHARS);
+
   function send() {
     const content = draft.trim();
-    if (content === "" || busy) return;
+    if (content === "" || busy || tooLongBy > 0) return;
     setDraft("");
     void follow(sendChatMessage(content, activeId), content);
   }
@@ -212,9 +248,21 @@ export function Coach() {
       )}
 
       {problem !== null && (
-        <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-400">
-          {problem}
-        </p>
+        <div role="alert" className="mt-4 space-y-3">
+          {problem.crisis !== null && <CrisisSupport text={problem.crisis} />}
+          <p className="text-sm text-red-700 dark:text-red-400">
+            {problem.text}{" "}
+            {problem.signedOut && (
+              <a href={signInUrl()} className="underline">
+                Sign in again
+              </a>
+            )}
+          </p>
+          {/* No reply is coming, so the two numbers anyone can use go with the news. */}
+          {problem.crisis === null && !problem.text.includes(HELPLINES_IN_BRIEF) && (
+            <p className="text-sm">{HELPLINES_IN_BRIEF}</p>
+          )}
+        </div>
       )}
       {unanswered && activeId !== null && (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
@@ -258,18 +306,32 @@ export function Coach() {
               }
             }}
             rows={2}
-            maxLength={MAX_MESSAGE_CHARS}
+            // No `maxLength`: it would cut a long paste short without a word, and the
+            // part cut off would never be sent or checked.
+            aria-invalid={tooLongBy > 0}
+            aria-describedby={tooLongBy > 0 ? `${inputId}-too-long` : undefined}
             placeholder="Write a message"
             className="min-h-12 flex-1 resize-y rounded-lg border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 dark:bg-stone-900"
           />
           <button
             type="submit"
-            disabled={busy || draft.trim() === ""}
+            disabled={busy || draft.trim() === "" || tooLongBy > 0}
             className="rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong disabled:opacity-60"
           >
             {busy ? "Sending…" : "Send"}
           </button>
         </div>
+        {tooLongBy > 0 && (
+          <p
+            id={`${inputId}-too-long`}
+            role="status"
+            className="mt-2 text-sm text-red-700 dark:text-red-400"
+          >
+            That is {tooLongBy.toLocaleString("en-CA")} characters over the limit of{" "}
+            {MAX_MESSAGE_CHARS.toLocaleString("en-CA")}. Nothing has been cut off. Shorten it, or
+            send it in parts.
+          </p>
+        )}
         <AlwaysThere />
       </form>
 

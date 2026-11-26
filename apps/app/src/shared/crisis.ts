@@ -64,12 +64,17 @@ export const CRISIS_MESSAGE = [
 ].join("\n");
 
 /**
- * Shown when a message could not be checked for signs of danger, so the coach was not
- * asked to answer it. The person may be waiting on a reply that is not coming, so the
- * helplines go with it.
+ * The two numbers anyone can use, in one line. It goes with every message that says
+ * no reply is coming, whatever the reason: the person may have been waiting on one.
  */
-export const CANNOT_REPLY_MESSAGE =
-  "Kindred can't reply right now. Your message is saved, and you can ask for a reply in a little while. If you are in immediate danger, call 911. To talk with someone now, call or text 9-8-8.";
+export const HELPLINES_IN_BRIEF =
+  "If you are in immediate danger, call 911. To talk with someone now, call or text 9-8-8.";
+
+/**
+ * Shown when a message could not be checked for signs of danger, so the coach was not
+ * asked to answer it.
+ */
+export const CANNOT_REPLY_MESSAGE = `Kindred can't reply right now. Your message is saved, and you can ask for a reply in a little while. ${HELPLINES_IN_BRIEF}`;
 
 /** The same helplines as sentences, for the instructions given to the AI model. */
 export const CRISIS_LINES_FOR_MODEL = [

@@ -48,16 +48,27 @@ export function describeModelError(err: unknown): { errorName: string; status: n
 
 const Assessment = z.object({ risk: z.enum(["none", "crisis"]) });
 
-export type ScreenVerdict = "crisis" | "none" | "unavailable";
+export type ScreenVerdict =
+  | "crisis"
+  | "none"
+  /** The model could not be reached. Asking again later may work. */
+  | "unavailable"
+  /** The model answered, but would not or could not give a verdict on this message. */
+  | "undecided";
 
 /**
  * Asks the small model whether the new message suggests someone is in danger.
- * Never throws: any failure is "unavailable", and the caller decides what that means.
+ * Never throws: the caller decides what a failure means.
+ *
+ * With `hurry`, it is asked once and given less time. That is for a message with
+ * worrying words in it, where the fallback is the crisis message and the person
+ * should not be left looking at nothing while the model is slow.
  */
 export async function classifyRisk(
   client: ModelClient,
   recent: readonly ScreenTurn[],
   message: string,
+  hurry = false,
 ): Promise<ScreenVerdict> {
   try {
     const response = await client.messages.parse(
@@ -72,14 +83,12 @@ export async function classifyRisk(
         inference_geo: INFERENCE_GEO,
       },
       // The person is waiting on this before the coach even starts.
-      { timeout: 8_000, maxRetries: 1 },
+      hurry ? { timeout: 5_000, maxRetries: 0 } : { timeout: 8_000, maxRetries: 1 },
     );
     const risk = response.stop_reason === "end_turn" ? response.parsed_output?.risk : undefined;
-    if (risk === undefined) {
-      log.error("chat.screen_unavailable", { reason: response.stop_reason ?? "no_answer" });
-      return "unavailable";
-    }
-    return risk;
+    // An answer with no verdict in it, most likely a refusal. It is not written to the
+    // logs: the crisis message follows it, and nothing in the logs may say so.
+    return risk ?? "undecided";
   } catch (err) {
     log.error("chat.screen_unavailable", describeModelError(err));
     return "unavailable";
