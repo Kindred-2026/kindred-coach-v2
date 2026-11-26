@@ -5,9 +5,13 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import "./index.css";
 import { Account } from "./routes/account.tsx";
 import { Coach } from "./routes/coach.tsx";
+import { Evening, Gratitude, Morning, TodaysEntry } from "./routes/entries.tsx";
+import { Habits } from "./routes/habits.tsx";
+import { History } from "./routes/history.tsx";
 import { Privacy, Terms } from "./routes/legal.tsx";
 import { NotFound } from "./routes/not-found.tsx";
 import { Root } from "./routes/root.tsx";
+import { Day, Today } from "./routes/today.tsx";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,7 +27,18 @@ const router = createBrowserRouter([
     path: "/",
     Component: Root,
     children: [
-      { index: true, Component: Coach },
+      { index: true, Component: Today },
+      { path: "day/:day", Component: Day },
+      { path: "day/:day/morning", Component: Morning },
+      { path: "day/:day/evening", Component: Evening },
+      { path: "day/:day/gratitude", Component: Gratitude },
+      // Short addresses that always mean today's, for links from outside the app.
+      { path: "morning", element: <TodaysEntry kind="morning" /> },
+      { path: "evening", element: <TodaysEntry kind="evening" /> },
+      { path: "gratitude", element: <TodaysEntry kind="gratitude" /> },
+      { path: "habits", Component: Habits },
+      { path: "history", Component: History },
+      { path: "coach", Component: Coach },
       { path: "account", Component: Account },
       { path: "*", Component: NotFound },
     ],

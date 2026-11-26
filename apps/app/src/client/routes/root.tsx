@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Link, Outlet } from "react-router";
+import { Link, NavLink, Outlet } from "react-router";
 import { type Profile, signOut, updateMe } from "../api.ts";
 import { AlwaysThere } from "../components/crisis-support.tsx";
 import { meQueryKey, useMeQuery } from "../session.ts";
@@ -66,19 +66,24 @@ function SignedIn({ profile }: { profile: Profile }) {
           <img src="/icon.svg" alt="" className="size-7" />
           Kindred Coach
         </Link>
-        <nav className="flex items-center gap-1 text-sm">
-          <Link
-            to="/"
-            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
-          >
-            Coach
-          </Link>
-          <Link
-            to="/account"
-            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 dark:text-stone-300 dark:hover:bg-stone-800"
-          >
-            Account
-          </Link>
+        <nav className="flex flex-wrap items-center justify-end gap-1 text-sm">
+          {(
+            [
+              ["/", "Today"],
+              ["/habits", "Habits"],
+              ["/coach", "Coach"],
+              ["/account", "Account"],
+            ] as const
+          ).map(([to, name]) => (
+            <NavLink
+              key={to}
+              to={to}
+              end
+              className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 aria-[current=page]:font-semibold aria-[current=page]:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:aria-[current=page]:text-stone-50"
+            >
+              {name}
+            </NavLink>
+          ))}
           <button
             type="button"
             onClick={() => logout.mutate()}

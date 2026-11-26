@@ -29,6 +29,13 @@
       "when": 1795696424345,
       "tag": "0003_message_screening",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795702688451,
+      "tag": "0004_check_ins",
+      "breakpoints": true
     }
   ]
 }

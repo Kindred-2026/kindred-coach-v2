@@ -11,5 +11,7 @@
     "worker-configuration.d.ts",
     "vite.config.ts",
     "../../test/provided.d.ts"
-  ]
+  ],
+  // Tests that draw the web app's screens are checked with the web app (tsconfig.client.json).
+  "exclude": ["test/screens"]
 }

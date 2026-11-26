@@ -10,6 +10,7 @@ import { requestContext } from "./middleware/request-context.ts";
 import { sameOriginOnly } from "./middleware/same-origin.ts";
 import { accountRoutes } from "./routes/account.ts";
 import { chatRoutes } from "./routes/chat.ts";
+import { dayRoutes, habitRoutes, historyRoutes, progressRoutes } from "./routes/checkins.ts";
 import { consentRoutes } from "./routes/consent.ts";
 import { meRoutes } from "./routes/me.ts";
 
@@ -41,7 +42,11 @@ export function createApp(options: AppOptions = {}) {
         fetch: network,
       }),
     )
-    .route("/chat", chatRoutes({ requireUser: auth.requireUser, fetch: network }));
+    .route("/chat", chatRoutes({ requireUser: auth.requireUser, fetch: network }))
+    .route("/days", dayRoutes(auth.requireUser))
+    .route("/habits", habitRoutes(auth.requireUser))
+    .route("/history", historyRoutes(auth.requireUser))
+    .route("/progress", progressRoutes(auth.requireUser));
 
   const app = new Hono<AppEnv>()
     .use(requestContext)

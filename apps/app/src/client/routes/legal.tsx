@@ -38,6 +38,13 @@ export function Privacy() {
             What you write to the coach and the replies you are shown, kept as conversations, and
             how many replies you ask for each day.
           </li>
+          <li>
+            Your check-ins, each kept under the day you wrote it for: the morning check-in (how
+            clear your mind is, the small things you mean to do, a note), the evening reflection
+            (how the day was, what went well, what was hard, your intention for tomorrow), what you
+            were grateful for, and your habits with the days you ticked them. These are information
+            about your wellbeing, and may be about your health.
+          </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
           <li>
@@ -54,9 +61,17 @@ export function Privacy() {
 
       <Section title="Why we collect it">
         <p>
-          To run your account, to give you the coach's replies, to show times correctly, to keep the
-          service secure and limit misuse, and to confirm we are allowed to offer it to you. It is
-          never sold and never used for advertising.
+          To run your account, to give you the coach's replies, to show your check-ins back to you
+          with your streaks and recent patterns, to show times correctly, to keep the service secure
+          and limit misuse, and to confirm we are allowed to offer it to you. It is never sold and
+          never used for advertising.
+        </p>
+        <p>
+          Your check-ins are not sent to any AI model, and the coach cannot see them. They are
+          stored in the database and shown only to you. When you save one, the same word patterns
+          the coach uses are run on what you wrote, on your own device, and crisis helplines are
+          shown beside it if they match. The result is not sent anywhere or kept, and no person
+          reads your check-ins.
         </p>
         <p>
           Every message you send to the coach is first checked automatically, by word patterns and
@@ -103,12 +118,14 @@ export function Privacy() {
       <Section title="How long we keep it">
         <p>
           While your account is open. Conversations with the coach stay until you delete them: one
-          at a time from the Coach page, or all together with your account. Sign-in sessions end
-          after 30 days, or after 7 days without use, and are then deleted. When you delete your
-          account, everything in it is removed from our database straight away and your login is
-          removed from Auth0. Copies of recent messages held by Anthropic are deleted on its own
-          schedule, described above. We keep a record that a deletion happened, with no personal
-          details in it. Copies in database backups disappear as those backups expire.
+          at a time from the Coach page, or all together with your account. Check-ins stay until you
+          delete them: each entry from its own page, a habit and its days from the Habits page, or
+          all together with your account. Sign-in sessions end after 30 days, or after 7 days
+          without use, and are then deleted. When you delete your account, everything in it is
+          removed from our database straight away and your login is removed from Auth0. Copies of
+          recent messages held by Anthropic are deleted on its own schedule, described above. We
+          keep a record that a deletion happened, with no personal details in it. Copies in database
+          backups disappear as those backups expire.
         </p>
       </Section>
 
@@ -118,11 +135,14 @@ export function Privacy() {
             <strong>See it:</strong> download everything we hold from your Account page.
           </li>
           <li>
-            <strong>Correct it:</strong> write to us and we will fix anything that is wrong.
+            <strong>Correct it:</strong> change a recent check-in or a habit yourself, or write to
+            us and we will fix anything that is wrong.
           </li>
           <li>
-            <strong>Delete it:</strong> delete any conversation from the Coach page, or your whole
-            account from your Account page, at any time.
+            <strong>Delete it:</strong> delete any conversation from the Coach page, any check-in or
+            habit from its own page, or your whole account from your Account page, at any time. A
+            check-in can be changed for seven days after its day; after that it can be read and
+            deleted.
           </li>
           <li>
             <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed

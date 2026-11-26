@@ -53,14 +53,33 @@ export const CRISIS_RESOURCES: readonly CrisisResource[] = [
  * It is stored as the reply, so it must make sense as plain text on its own: in the
  * data export, and to the AI model when it reads the conversation back.
  */
-export const CRISIS_MESSAGE = [
-  "I'm glad you told me. I'm an AI, not a crisis service, and what you've written deserves a real person right now.",
-  "",
+const HELPLINES_IN_FULL = [
   "If you or someone else is in immediate danger, call 911.",
   "To talk with someone now, call or text 9-8-8, the Suicide Crisis Helpline. It is open 24 hours a day, every day, anywhere in Canada.",
   "The Hope for Wellness Helpline is there for Indigenous people at 1-855-242-3310, also 24 hours a day.",
+];
+
+export const CRISIS_MESSAGE = [
+  "I'm glad you told me. I'm an AI, not a crisis service, and what you've written deserves a real person right now.",
+  "",
+  ...HELPLINES_IN_FULL,
   "",
   "If I've misread what you wrote, I'm sorry. Tell me more and we'll carry on.",
+].join("\n");
+
+/**
+ * What a check-in screen says when something written there has worrying words in it.
+ * A check-in is not a conversation: nobody answers it, so the message must not sound
+ * as though someone has read it, and must not promise that it was saved.
+ *
+ * DRAFT, like the rest of this file.
+ */
+export const CHECK_IN_SUPPORT_MESSAGE = [
+  "Some of what you wrote sounds heavy. Nobody reads your check-ins as you write them, so if you may be in danger, please reach a real person now.",
+  "",
+  ...HELPLINES_IN_FULL,
+  "",
+  "If this doesn't apply to you, these numbers are here whenever you need them.",
 ].join("\n");
 
 /**

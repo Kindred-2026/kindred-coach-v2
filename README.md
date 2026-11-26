@@ -7,19 +7,21 @@ An AI wellness-coaching web app. This repository is the second version, rebuilt 
 So far it contains the foundation (the web app shell, sign-in, the database, and the
 pipeline that tests and ships it), the privacy basics (a recorded agreement and age
 confirmation before anything else, a download of everything held about a person, and
-account deletion), and the coach: a conversation with an AI model, behind a safety check
-that shows crisis helplines when someone may be in danger. Check-ins, reminders and
-billing come next.
+account deletion), the coach (a conversation with an AI model, behind a safety check
+that shows crisis helplines when someone may be in danger), and the daily check-ins: a
+morning check-in, an evening reflection, gratitude and habits, brought together on the
+Today page with streaks and recent patterns. Reminders and billing come next.
 
 ## How it is put together
 
-| Piece    | What                                                                       | Where                      |
-| -------- | -------------------------------------------------------------------------- | -------------------------- |
-| Web app  | React single-page app                                                      | `apps/app/src/client`      |
-| Server   | One Cloudflare Worker (Hono) serving `/api/*` and `/auth/*`                | `apps/app/src/worker`      |
-| Database | PlanetScale Postgres 18 in Montreal, reached through Cloudflare Hyperdrive | `packages/db`              |
-| Sign-in  | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth` |
-| Coach    | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat` |
+| Piece     | What                                                                       | Where                          |
+| --------- | -------------------------------------------------------------------------- | ------------------------------ |
+| Web app   | React single-page app                                                      | `apps/app/src/client`          |
+| Server    | One Cloudflare Worker (Hono) serving `/api/*` and `/auth/*`                | `apps/app/src/worker`          |
+| Database  | PlanetScale Postgres 18 in Montreal, reached through Cloudflare Hyperdrive | `packages/db`                  |
+| Sign-in   | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth`     |
+| Coach     | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat`     |
+| Check-ins | Morning, evening, gratitude, habits; streaks and the last week or month    | `apps/app/src/worker/checkins` |
 
 The web app and the server ship together as one deployment, on one address. The
 browser never holds a token: after sign-in it has a single encrypted cookie that
@@ -55,7 +57,7 @@ message from the person carries the time the check finished with it
 (`messages.screened_at`): it was cleared, or the crisis message was shown in reply.
 While any is empty, the coach is not asked. Every later message, and every "ask for a
 reply", first puts each waiting message through steps 1 and 2 on its own, as if it had
-just been sent. Requests to the coach are built in one place, `coachHistory` in
+just been sent. Requests to the coach are built in one place, `coachTurn` in
 `chat/store.ts`, which refuses a conversation with a waiting message in it.
 
 **A verdict of danger is never answered with an error, and never dropped.** If the
@@ -84,6 +86,50 @@ opened to the public.**
 
 The model names, and the setting that keeps Anthropic's handling in the United States
 (which the privacy policy states), are constants at the top of `chat/model.ts`.
+
+## Check-ins
+
+The morning check-in, the evening reflection, gratitude and habits
+(`src/worker/routes/checkins.ts`, `src/worker/checkins/store.ts`, shared rules in
+`src/shared/checkins.ts`).
+
+- **A check-in belongs to a calendar day, and the day is the date on the person's own
+  device** (`src/shared/day.ts`). The browser puts it in the address of every request.
+  The server never works the day out from its own clock or from a stored time zone; it
+  only checks that the date is real and could be that day somewhere on Earth. There is
+  one definition of "today" in the app, and it is this one.
+- **One entry per person per day is the table's primary key.** Saving again changes the
+  entry. Two tabs, two devices or a retry cannot make a second one. A habit tick is a
+  row keyed by habit and day, so it cannot be counted twice, and unticking deletes it.
+- **A day can be filled in or changed for seven days, and deleted at any time.** Nobody
+  has to delete their account to remove something they wrote.
+- **Nothing is answered for the person.** No question is required and none has a
+  default, so every stored answer is one somebody gave. Choices from a list are checked
+  by the server and again by the database.
+- **One function works out every streak** (`streakOf` in `src/shared/streaks.ts`), over
+  everything ever recorded. A streak runs up to yesterday while today is still open, so
+  it does not read zero every morning.
+- **Check-ins are not sent to any AI model, and the coach cannot see them.** Because of
+  that, only the word patterns can read what is written in them. The screens run the
+  patterns in the browser when Save is pressed and show the helplines beside the entry
+  if they match, whether or not the save then works
+  (`src/shared/checkin-support.ts`). Nothing about the result is stored or logged.
+  Every check-in screen also shows 911 and 9-8-8 at the bottom, with the fact that
+  nobody reads check-ins as they are written. **Whether check-ins should also go to the
+  AI screen is a decision for the owner and the clinical reviewer**: it would catch what
+  the patterns miss, and it would mean sending what people write in their journal to
+  Anthropic.
+- **The Today page suggests one next step, by the clock** (`src/shared/today.ts`): the
+  reflection in the evening whatever else is undone, no nagging about a skipped morning
+  after midday, and after midnight yesterday's reflection, not "begin your day".
+- **Charts never invent data** (`src/client/components/patterns.tsx`). An answer chosen
+  from a list is drawn on a rung with its name, never as a number; a day with no answer
+  is left empty and nothing is drawn across it; a day with no habits to do is not shown
+  as a day with none done. Everything drawn is also in a table.
+
+The wording shown when worrying words are found in a check-in (`CHECK_IN_SUPPORT_MESSAGE`
+in `src/shared/crisis.ts`) is a draft, like the rest of that file, and belongs in the
+same clinical review.
 
 ## Run it on your machine
 
@@ -124,7 +170,8 @@ These exist because the first version broke each of them.
 - **No test-only code in the deployed app.** Tests sign in through a fake Auth0 that
   speaks the real protocol (`apps/app/test/fake-auth0.ts`) and talk to a fake Anthropic
   API that does the same (`apps/app/test/fake-anthropic.ts`); nothing is switched off.
-- **Logs carry ids and codes only.** Never message text, emails or health data.
+- **Logs carry ids and codes only.** Never message text, emails or health data. Saving,
+  changing and deleting check-ins writes no log line at all.
   Cloudflare stores logs outside Canada. `console` is banned by the linter; use
   `src/worker/log.ts`. Error messages from the database and from Anthropic can quote
   what a person typed, so they are never logged: use `describeError` or
@@ -146,6 +193,10 @@ These exist because the first version broke each of them.
 - **Add a test phrase with every change to the crisis patterns**
   (`apps/app/test/screen.test.ts`). The patterns run in the browser as well as on the
   server, so `src/shared/screen.ts` must stay free of anything only one of them has.
+- **Anywhere a person can write, the helplines can appear.** A new screen that takes
+  free text runs the word patterns on it (`supportFor`) and shows 911 and 9-8-8 at the
+  bottom. Before any feature gives the coach, or any AI model, something a person wrote
+  outside the chat, that text must go through the same safety check as a chat message.
 - **Anthropic is told nothing about who is writing:** no email, no account id. Only the
   conversation and the name the person asked to be called.
 - **Every query is scoped to the signed-in user's id** taken from the session, never
@@ -274,5 +325,5 @@ Never commit to GitLab directly: the next mirror run overwrites it.
 ### 7. Linear
 
 Connect the GitHub integration to this repository. Put the issue key in the branch
-name or pull-request title (for example `KIN-12`) and Linear links and moves the issue
+name or pull-request title (for example `KIN2-12`) and Linear links and moves the issue
 for you.
