@@ -1,6 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { toE164 } from "../../shared/phone.ts";
 import { PHONE_CODE_MINUTES, type SmsReadiness, smsAgreement } from "../../shared/reminders.ts";
 import {
   ApiError,
@@ -57,8 +56,16 @@ export function textingTo(
     : null;
 }
 
-/** Two ways of typing one number are the same number. */
-const sameNumber = (typed: string) => toE164(typed) ?? typed.trim();
+/**
+ * True when a refusal says only what the page itself now says where the number's
+ * standing is shown: that text messages are not available. Saying it again beside
+ * that, in red, would be saying it twice.
+ */
+export function saidByThePage(error: unknown, sms: SmsReadiness): boolean {
+  return (
+    error instanceof ApiError && error.code === "sms_unavailable" && sms.state === "not_set_up"
+  );
+}
 
 /** One thing a person does about their number. */
 type Step =
@@ -74,7 +81,7 @@ interface Happened {
 }
 
 /** The places focus is moved to. */
-type Place = "status" | "number" | "code" | "problem" | "too_many" | "ask" | "remove" | "change";
+type Place = "status" | "number" | "code" | "problem" | "ask" | "remove" | "change";
 
 /** Where on the page a step that failed is explained: beside what was pressed. */
 type ProblemAt = "number" | "code" | "resend" | "remove" | "end";
@@ -150,8 +157,6 @@ export function usePhoneSteps(input: {
   /** Whether "Remove this number?" is being asked. */
   const [asking, setAsking] = useState(false);
   const [happened, setHappened] = useState<Happened | null>(null);
-  // The number the server would send no more codes to, and the words it said so in.
-  const [tooMany, setTooMany] = useState<{ number: string; message: string } | null>(null);
 
   // The helplines, when what was typed into either field is worrying. Read when a
   // button is pressed, before anything is sent, so it does not depend on the answer.
@@ -193,22 +198,29 @@ export function usePhoneSteps(input: {
     },
     onError: (error, tried) => {
       focusNext.current = "problem";
-      if (!(error instanceof ApiError)) return;
-      if (error.status === 429 && tried.kind === "number") {
-        // Asking again now would only be refused again, so it is not offered.
-        setTooMany({ number: sameNumber(tried.number), message: error.message });
-        focusNext.current = "too_many";
-        return;
+      // No answer at all. The request may still have arrived and been acted on: a new
+      // number stored and texts switched off, say, while the page goes on showing the
+      // old one. Read everything again, so that the page shows where things stand.
+      // And stop saying "we texted a code": if a new one was made, the one the person
+      // holds has stopped working, and the page cannot tell.
+      if (!(error instanceof ApiError)) {
+        if (tried.kind === "number") setHappened(null);
+        return input.readAgain();
       }
       // Something to put right in what was typed.
       if (error.status === 400) focusNext.current = tried.kind === "code" ? "code" : "number";
       // A text that could not be sent: the number is stored all the same, waiting for
       // a code, and any code texted earlier has stopped working. So "we texted a code"
       // is no longer the thing to say.
-      if (error.status === 502 && tried.kind === "number") setHappened(null);
-      // The server holds something this page did not know. Read everything again, so
-      // that the page shows where things stand.
-      if (error.status === 409 || error.status === 502) return input.readAgain();
+      // The same goes for any failure on the server, which can come after it has
+      // stored the new code.
+      if (error.status >= 500 && tried.kind === "number") setHappened(null);
+      // The server holds something this page did not know (409), or failed (500 and
+      // above), which it can do after it has stored what was asked. Read again.
+      // Too many codes (429) is none of these: the server refused before it changed
+      // anything. It is shown like any other refusal, and the button stays, because
+      // only the server knows when it will next say yes.
+      if (error.status === 409 || error.status >= 500) return input.readAgain();
     },
     onSettled: () => {
       writing.current = false;
@@ -236,13 +248,7 @@ export function usePhoneSteps(input: {
   let problem: { at: ProblemAt; error: unknown } | null = null;
   if (step.isError && step.variables !== undefined) {
     const { error, variables: tried } = step;
-    const refused = error instanceof ApiError ? error : null;
-    const said =
-      // Said by the line that stands in for the button (see `tooMany`).
-      (refused?.status === 429 && tried.kind === "number") ||
-      // Said by the page itself, which now shows that texts are not available.
-      (refused?.code === "sms_unavailable" && !setUp);
-    if (!said) {
+    if (!saidByThePage(error, sms)) {
       const at: ProblemAt =
         tried.kind === "code"
           ? codeShown
@@ -261,18 +267,8 @@ export function usePhoneSteps(input: {
     }
   }
 
-  const tooManyAt: "number" | "resend" | null =
-    tooMany === null
-      ? null
-      : formShown && tooMany.number === sameNumber(typed)
-        ? "number"
-        : codeShown && tooMany.number === sms.number
-          ? "resend"
-          : null;
-
   const begin = (next: Step) => {
     if (writing.current) return;
-    if (next.kind === "number" && tooMany?.number === sameNumber(next.number)) return;
     writing.current = true;
     step.mutate(next);
   };
@@ -330,10 +326,6 @@ export function usePhoneSteps(input: {
     /** The step on its way to the server, for the button that shows it is busy. */
     doing: step.isPending ? step.variables : undefined,
     problem,
-    tooManyAt,
-    /** Set when no new code may be asked for the number that is stored. */
-    noNewCode: tooMany !== null && tooMany.number === sms.number,
-    tooManyMessage: tooMany?.message ?? null,
     sendAgain: () => {
       if (sms.number !== null) begin({ kind: "number", number: sms.number, again: true });
     },
@@ -362,6 +354,18 @@ export function usePhoneSteps(input: {
 export type PhoneSteps = ReturnType<typeof usePhoneSteps>;
 
 /** Why a step did not work, in the server's own words when it gave any. */
+/**
+ * Whether the problem is with what was typed in this field, which is the only time
+ * the field itself is marked as wrong. "Too many codes" or a fault on the server is
+ * said beside the field, but the number in it may be perfectly good.
+ */
+function mistyped(
+  problem: { at: ProblemAt; error: unknown } | null,
+  field: "number" | "code",
+): boolean {
+  return problem?.at === field && problem.error instanceof ApiError && problem.error.status === 400;
+}
+
 function StepProblem({ error }: { error: unknown }) {
   if (error instanceof ApiError) return <SaveProblem error={error} />;
   // Not "nothing has changed": a request that got no answer may still have arrived.
@@ -393,6 +397,7 @@ export function TextMessages(props: {
   on: boolean;
   /** Whether saving the page now would switch texts on, which needs agreement. */
   switchingOn: boolean;
+  /** Whether the box is ticked for the wording shown now, which names the number. */
   agreed: boolean;
   onSwitch: (on: boolean) => void;
   onAgree: (agreed: boolean) => void;
@@ -406,7 +411,6 @@ export function TextMessages(props: {
   const codeId = useId();
   const codeHintId = useId();
   const problemId = useId();
-  const tooManyId = useId();
   const statusId = useId();
 
   const setUp = sms.state !== "not_set_up";
@@ -419,19 +423,6 @@ export function TextMessages(props: {
       <div id={problemId} ref={steps.place("problem")} tabIndex={-1} className="mt-2 outline-none">
         <StepProblem error={steps.problem.error} />
       </div>
-    );
-  /** The server would send no more codes. Shown in place of asking again. */
-  const tooManyAt = (at: "number" | "resend") =>
-    steps.tooManyAt === at && (
-      <p
-        id={tooManyId}
-        ref={steps.place("too_many")}
-        tabIndex={-1}
-        role="alert"
-        className={`${problemText} mt-2 outline-none`}
-      >
-        {steps.tooManyMessage}
-      </p>
     );
   const described = (...ids: (string | false)[]) => ids.filter(Boolean).join(" ") || undefined;
 
@@ -477,7 +468,7 @@ export function TextMessages(props: {
               autoComplete="one-time-code"
               value={steps.code}
               onChange={(event) => steps.typeCode(event.target.value)}
-              aria-invalid={steps.problem?.at === "code"}
+              aria-invalid={mistyped(steps.problem, "code")}
               aria-describedby={described(codeHintId, steps.problem?.at === "code" && problemId)}
               className={`${box} w-32`}
             />
@@ -491,12 +482,21 @@ export function TextMessages(props: {
             </button>
           </div>
           {problemAt("code")}
+          {/* Always here, and not only after a failure. The server answers the same
+              whether the text went or that phone cannot be sent one, so that nobody
+              can find out about a phone that is not theirs. */}
+          <p className={`${quiet} mt-2`}>
+            If no text arrives, check that {number} is a mobile number and is right. If it is not,
+            use a different number. If that phone has ever replied STOP to our texts, text START to{" "}
+            {sms.from === null ? "the number our texts come from" : readableNumber(sms.from)} from
+            it, then ask for a new code.
+          </p>
         </div>
       )}
 
       {number !== null && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {steps.codeShown && !steps.noNewCode && (
+          {steps.codeShown && (
             <button
               type="button"
               className={quietButton}
@@ -528,7 +528,6 @@ export function TextMessages(props: {
           )}
         </div>
       )}
-      {tooManyAt("resend")}
       {problemAt("resend")}
 
       {steps.formShown && (
@@ -556,11 +555,10 @@ export function TextMessages(props: {
               autoComplete="tel"
               value={steps.typed}
               onChange={(event) => steps.type(event.target.value)}
-              aria-invalid={steps.problem?.at === "number"}
+              aria-invalid={mistyped(steps.problem, "number")}
               aria-describedby={described(
                 numberHintId,
                 steps.problem?.at === "number" && problemId,
-                steps.tooManyAt === "number" && tooManyId,
               )}
               className={`${box} w-48`}
             />
@@ -568,7 +566,7 @@ export function TextMessages(props: {
               type="submit"
               form={steps.numberForm}
               className={quietButton}
-              disabled={steps.pending || steps.tooManyAt === "number"}
+              disabled={steps.pending}
             >
               {steps.doing?.kind === "number" && !steps.doing.again ? "Sending…" : "Text me a code"}
             </button>
@@ -578,7 +576,6 @@ export function TextMessages(props: {
               </button>
             )}
           </div>
-          {tooManyAt("number")}
           {problemAt("number")}
         </div>
       )}
@@ -641,7 +638,7 @@ export function TextMessages(props: {
           </label>
         </div>
       )}
-      {props.saveProblem != null && (
+      {props.saveProblem != null && !saidByThePage(props.saveProblem, sms) && (
         <div className="mt-3">
           <SaveProblem error={props.saveProblem} />
         </div>

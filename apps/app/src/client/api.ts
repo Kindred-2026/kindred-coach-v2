@@ -297,8 +297,12 @@ export async function saveReminders(settings: {
   evening: ReminderTime;
   /** `agreedTo` is the version of the wording the person ticked, when switching email on. */
   email: { on: boolean; agreedTo?: string };
-  /** The same for text messages. Always sent, so that a save says what it means for them. */
-  sms: { on: boolean; agreedTo?: string };
+  /**
+   * The same for text messages. Always sent, so that a save says what it means for them.
+   * `number` goes with `agreedTo`: the mobile number the wording named, as the server
+   * gave it.
+   */
+  sms: { on: boolean; agreedTo?: string; number?: string };
 }): Promise<Reminders> {
   const res = await api.api.reminders.$put({ json: settings });
   if (res.status !== 200) throw await toApiError(res);

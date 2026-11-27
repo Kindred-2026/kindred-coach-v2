@@ -23,7 +23,14 @@ import {
   SaveProblem,
   Support,
 } from "../components/entry.tsx";
-import { notice, TextMessages, textingTo, tickBox, usePhoneSteps } from "./reminder-texts.tsx";
+import {
+  notice,
+  saidByThePage,
+  TextMessages,
+  textingTo,
+  tickBox,
+  usePhoneSteps,
+} from "./reminder-texts.tsx";
 
 /*
  * Where a person chooses their reminders: a time for the morning check-in, a time for
@@ -126,23 +133,29 @@ const ROUTE_HEADINGS: Record<ReminderChannel, string> = {
   sms: "By text message",
 };
 
-type Sent = Parameters<typeof saveReminders>[0];
+/** The route each of the server's refusals of a save is about, by its code. */
+const REFUSED_ABOUT: Record<string, ReminderChannel> = {
+  email_unavailable: "email",
+  agreement_needed: "email",
+  sms_unavailable: "sms",
+  sms_agreement_needed: "sms",
+  sms_number_changed: "sms",
+};
+
+/** The refusal that asks for agreement to each route's wording. */
+const AGREEMENT_NEEDED: Record<ReminderChannel, string> = {
+  email: "agreement_needed",
+  sms: "sms_agreement_needed",
+};
 
 /**
  * Which of the two routes a save was refused about, when it was about one. The reason
- * is then shown under that route's heading.
+ * is then shown under that route's heading. Told by the code alone: the words are for
+ * the person, and may change.
  */
-function routeRefused(error: unknown, sent: Sent | undefined): ReminderChannel | null {
-  if (!(error instanceof ApiError) || error.status !== 409 || sent === undefined) return null;
-  if (error.code === "email_unavailable") return "email";
-  if (error.code === "sms_unavailable") return "sms";
-  if (error.code !== "agreement_needed") return null;
-  // The server's answer has the same code for both routes. Going by what was sent:
-  // only a route that was asked to be on can be waiting for agreement.
-  if (!sent.sms.on) return "email";
-  if (!sent.email.on) return "sms";
-  // Both were asked to be on, so only the server's words can say which it means.
-  return /text message/i.test(error.message) ? "sms" : "email";
+function routeRefused(error: unknown): ReminderChannel | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  return REFUSED_ABOUT[error.code] ?? null;
 }
 
 function ReminderForm({ loaded }: { loaded: Loaded }) {
@@ -159,7 +172,10 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   const [emailWanted, setEmailWanted] = useState(settings.email.on);
   const [agreed, setAgreed] = useState(false);
   const [smsWanted, setSmsWanted] = useState(settings.sms.on);
-  const [smsAgreed, setSmsAgreed] = useState(false);
+  // The number the box for text messages was ticked for. The wording agreed to names
+  // the number, so a tick stands only while that is still the number confirmed: if
+  // the page learns that it has changed, the box is no longer ticked.
+  const [smsAgreedFor, setSmsAgreedFor] = useState<string | null>(null);
   const [device] = useState(deviceZone);
   // The zone that will be sent. It starts as the saved one, and moves only when chosen.
   const [zone, setZone] = useState(settings.timeZone ?? device);
@@ -188,6 +204,7 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   const textTo = textingTo(sms);
   const smsOn = smsWanted && (textTo !== null || settings.sms.on);
   const smsSwitchingOn = smsOn && !settings.sms.on;
+  const smsAgreed = textTo !== null && smsAgreedFor === textTo.number;
 
   const save = useMutation({
     mutationFn: saveReminders,
@@ -198,24 +215,27 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
       setEmailWanted(answer.settings.email.on);
       setAgreed(false);
       setSmsWanted(answer.settings.sms.on);
-      setSmsAgreed(false);
+      setSmsAgreedFor(null);
       setSaved(true);
     },
     onError: (error, sent) => {
       if (!(error instanceof ApiError) || error.status !== 409) return;
       // Agreement was sent and still refused: the wording has changed since this page
       // was loaded. Only a reload brings the new wording, so the tick is taken back.
-      const route = routeRefused(error, sent);
+      const route = routeRefused(error);
       if (
-        error.code === "agreement_needed" &&
         route !== null &&
+        error.code === AGREEMENT_NEEDED[route] &&
         sent[route].agreedTo !== undefined
       ) {
         if (route === "email") setAgreed(false);
-        else setSmsAgreed(false);
+        else setSmsAgreedFor(null);
         setWordingChanged(route);
         return;
       }
+      // The number was changed somewhere else since the wording was shown here. The
+      // tick was for wording that named the old one.
+      if (error.code === "sms_number_changed") setSmsAgreedFor(null);
       // Otherwise the server holds something this page did not know: email was switched
       // off by a link meanwhile, say, or texts by a reply of STOP. Read the settings
       // again, so that the page shows it and asks for whatever is now needed.
@@ -226,8 +246,7 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
     },
   });
   // A save refused about one route is explained under that route's heading.
-  const routeProblem =
-    save.isError && wordingChanged === null ? routeRefused(save.error, save.variables) : null;
+  const routeProblem = save.isError && wordingChanged === null ? routeRefused(save.error) : null;
 
   const phone = usePhoneSteps({
     sms,
@@ -239,7 +258,7 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
       // the email switch stay as they are being chosen. Giving or removing a number
       // switches texts off on the server, and a number just confirmed has them off.
       setSmsWanted(answer.settings.sms.on);
-      setSmsAgreed(false);
+      setSmsAgreedFor(null);
       setRefused(null);
       // What a save was refused for about text messages has just been changed.
       if (routeProblem === "sms") save.reset();
@@ -325,8 +344,13 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
             // of the wording that was on the screen when the box was ticked.
             email: switchingOn ? { on: true, agreedTo: EMAIL_AGREEMENT_VERSION } : { on: emailOn },
             // Always sent, so that every save says what it means for text messages. The
-            // same rule for agreement, with the text message wording.
-            sms: smsSwitchingOn ? { on: true, agreedTo: SMS_AGREEMENT_VERSION } : { on: smsOn },
+            // same rule for agreement, with the text message wording, and with the
+            // number that wording named: the server refuses if that is no longer the
+            // number confirmed.
+            sms:
+              smsSwitchingOn && textTo !== null
+                ? { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: textTo.number }
+                : { on: smsOn },
           });
         }}
       >
@@ -452,11 +476,11 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
             onSwitch={(on) => {
               setSmsWanted(on);
               // Agreeing belongs to one switching-on. Off and on again asks again.
-              setSmsAgreed(false);
+              setSmsAgreedFor(null);
               changed();
             }}
             onAgree={(next) => {
-              setSmsAgreed(next);
+              setSmsAgreedFor(next ? (textTo?.number ?? null) : null);
               changed();
             }}
             saveProblem={routeProblem === "sms" ? save.error : null}
@@ -507,7 +531,12 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
           </p>
         ) : routeProblem !== null ? (
           // Said aloud where the reason is. This line is for someone looking at Save.
-          <p className="mt-3 text-sm text-red-700 dark:text-red-400">
+          // The one time the reason is not said aloud there, because the page itself
+          // now shows it in its ordinary words, this line is the one said aloud.
+          <p
+            role={saidByThePage(save.error, sms) ? "alert" : undefined}
+            className="mt-3 text-sm text-red-700 dark:text-red-400"
+          >
             Nothing was saved. The reason is under "{ROUTE_HEADINGS[routeProblem]}", above.
           </p>
         ) : (

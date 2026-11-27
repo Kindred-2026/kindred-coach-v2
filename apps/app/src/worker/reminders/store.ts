@@ -7,7 +7,7 @@ import {
   reminders,
   type User,
 } from "@kindred/db";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt, type SQL, sql } from "drizzle-orm";
 import { E164_NORTH_AMERICA } from "../../shared/phone.ts";
 import {
   DEFAULT_REMINDER_TIMES,
@@ -151,6 +151,11 @@ export interface SettingsToSave {
         on: boolean;
         /** The same, for the text-message wording. */
         agreedTo?: string | undefined;
+        /**
+         * The mobile number that wording named, as the server gave it. Needed when
+         * switching on, and looked at only then.
+         */
+        number?: string | undefined;
       }
     | undefined;
 }
@@ -160,6 +165,7 @@ export type SettingsProblem =
   | "agreement_needed"
   | "email_unavailable"
   | "sms_agreement_needed"
+  | "sms_number_changed"
   | "sms_unavailable";
 
 /** 32 random bytes, written as 64 letters and digits so they can sit in a link. */
@@ -175,7 +181,10 @@ function newStopToken(): string {
  * app able to send, a confirmed address to send to, and the person having been shown
  * the current agreement wording. Leaving it on, or switching it off, needs none.
  * Text messages are the same, each with its own wording and its own record: the app
- * able to text, a confirmed phone number, and the current text-message wording. A
+ * able to text, a confirmed phone number, and the current text-message wording. That
+ * wording names the number that will be texted, so the agreement must name it too, and
+ * it must be the number confirmed now: a page left open while the number was changed
+ * somewhere else would otherwise record agreement to wording about another number. A
  * save that says nothing about text messages leaves them as they are.
  */
 export async function saveSettings(
@@ -217,6 +226,7 @@ export async function saveSettings(
       const [phone] = await tx.select().from(phones).where(eq(phones.userId, user.id));
       if (!canText || !phone?.confirmedAt) return "sms_unavailable";
       if (input.sms?.agreedTo !== SMS_AGREEMENT_VERSION) return "sms_agreement_needed";
+      if (input.sms.number !== phone.number) return "sms_number_changed";
     }
     const texts =
       input.sms === undefined
@@ -272,20 +282,54 @@ export async function saveSettings(
           set: { ...time, updatedAt: now },
         });
       // One still waiting to be sent was for the old time, or for a reminder that is
-      // now off. Removing it also leaves the day free for one at the new time.
-      await tx
-        .delete(reminderDeliveries)
-        .where(
-          and(
-            eq(reminderDeliveries.userId, user.id),
-            eq(reminderDeliveries.kind, kind),
-            eq(reminderDeliveries.status, "queued"),
-          ),
-        );
+      // now off. Removing it also leaves the day free for one at the new time. A text
+      // that may already have gone is kept instead, so its day stays taken.
+      const waiting = and(
+        eq(reminderDeliveries.userId, user.id),
+        eq(reminderDeliveries.kind, kind),
+        eq(reminderDeliveries.status, "queued"),
+      );
+      await setAsideTriedTexts(tx, waiting, now);
+      await tx.delete(reminderDeliveries).where(waiting);
     }
     return null;
   });
   return problem ?? readSettings(db, user.id);
+}
+
+/**
+ * Before waiting reminders are removed: marks those among them that are texts already
+ * tried as not to be sent, so that they are kept.
+ *
+ * A text goes back to waiting when Telnyx gave no clear answer, and it may then already
+ * have gone. Asking again is safe only because the same row, and so the same key, is
+ * used. Were the row removed, the day would be free for a new one, with a new key, and
+ * the person could get two texts for one day. Kept, the row holds the day.
+ *
+ * Any text with a try behind it is kept, whatever its last answer was: a later try
+ * overwrites the reason, so the reason cannot say whether an earlier answer was lost.
+ * The cost is that a text plainly turned away once ("not now") is not planned again
+ * that day. A try that met a refusal of everything is not counted (see `finish` in
+ * `run.ts`), and rightly: that answer is a plain "no", so nothing has gone. An email
+ * waits only after a plain "no", so email needs none of this.
+ */
+export async function setAsideTriedTexts(
+  tx: Pick<Db, "update">,
+  /** Which waiting reminders are about to be removed. */
+  among: SQL | undefined,
+  now: Date,
+): Promise<void> {
+  await tx
+    .update(reminderDeliveries)
+    .set({ status: "skipped", reason: "changed", updatedAt: now })
+    .where(
+      and(
+        among,
+        eq(reminderDeliveries.channel, "sms"),
+        eq(reminderDeliveries.status, "queued"),
+        gt(reminderDeliveries.attempts, 0),
+      ),
+    );
 }
 
 /**

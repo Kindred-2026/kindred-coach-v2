@@ -15,7 +15,10 @@ interface PendingDeletion {
 /**
  * Removes everything this database holds about a person, in one step, and leaves a
  * note of the follow-up work still owed elsewhere. Every table that references the
- * user is deleted with it (the database enforces that; see `USER_DATA_TABLES`).
+ * user is deleted with it (the database enforces that; see `USER_DATA_TABLES`), with
+ * one exception: the record of codes texted to a phone loses the account and is kept
+ * for the rest of its day, so that deleting an account does not start the limit on
+ * codes to one number afresh (see `phoneCodesSent` in the schema).
  */
 export async function deleteAccountData(db: Db, user: User): Promise<PendingDeletion> {
   return db.transaction(async (tx) => {

@@ -14,12 +14,9 @@ ANTHROPIC_API_KEY=
 # files holding its text and its HTML. The links are in those files.
 EMAIL_FROM=
 POSTAL_ADDRESS=
-# Reminder text messages (Telnyx). Leave all three out and text messages simply cannot
-# be switched on. Unlike email, `pnpm dev` does not pretend: with these set, and
-# POSTAL_ADDRESS above, it sends real texts that cost money. Use a test number of your own.
-# TELNYX_API_KEY: an API key from the Telnyx portal.
-# SMS_FROM: the toll-free number texts come from, such as +18335550100.
-# TELNYX_PUBLIC_KEY: the public key from the Telnyx portal (base64), which checks webhooks.
-TELNYX_API_KEY=
-SMS_FROM=
-TELNYX_PUBLIC_KEY=
+# Reminder text messages (Telnyx) have no values here, on purpose. They cannot be
+# switched on under `pnpm dev`: it does not read TELNYX_API_KEY from this file, because
+# that name is listed neither under "vars" nor under "secrets.required" in
+# wrangler.jsonc. A local copy would share the production sending number, so it could
+# text real phones, and a reply of STOP would reach production. Text messages are tried
+# out in production with a phone of your own (README, "6. Telnyx").

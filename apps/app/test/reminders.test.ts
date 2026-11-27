@@ -699,6 +699,31 @@ describe("the reminder job", () => {
     expect(await deliveries()).toMatchObject([{ status: "missed", reason: "late" }]);
   });
 
+  it("has all its tries left after a long refusal: those were not tries of its own", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    // The daily limit for three runs, as many as a reminder has tries.
+    h.email.state.failures.push(...Array.from({ length: 3 }, () => "E_DAILY_LIMIT_EXCEEDED"));
+    for (let run = 0; run < 3; run++) {
+      await runAt(after(due, 1 + run * 5));
+      expect(await deliveries()).toMatchObject([
+        { status: "queued", reason: "daily_limit", attempts: 0 },
+      ]);
+    }
+    // The limit lifts. An ordinary "not now" then gets the usual tries: the second
+    // still leaves it waiting, and the third try sends it.
+    h.email.state.failures.push("E_RATE_LIMIT_EXCEEDED", "E_RATE_LIMIT_EXCEEDED");
+    await runAt(after(due, 16));
+    await runAt(after(due, 21));
+    expect(await deliveries()).toMatchObject([
+      { status: "queued", reason: "rate_limited", attempts: 2 },
+    ]);
+    await runAt(after(due, 26));
+    expect(await deliveries()).toMatchObject([{ status: "sent", attempts: MAX_REMINDER_ATTEMPTS }]);
+    expect(h.email.sent).toHaveLength(1);
+  });
+
   it("gives up for good on a fault in how sending is set up, and says so loudly", async () => {
     const alex = await signedIn();
     await save(alex);

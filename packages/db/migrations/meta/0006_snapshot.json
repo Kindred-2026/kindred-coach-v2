@@ -1,5 +1,5 @@
 {
-  "id": "b611cbfc-695b-4e0f-af69-9766183cf85a",
+  "id": "1033ca07-6a1f-4515-98ce-cfba1dc543be",
   "prevId": "7a6b3b5f-0c19-49e1-9a46-7d6124e3bfe1",
   "version": "7",
   "dialect": "postgresql",
@@ -927,7 +927,7 @@
           "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "number_key": {
           "name": "number_key",
@@ -998,7 +998,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

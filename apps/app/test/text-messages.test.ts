@@ -72,13 +72,16 @@ const phoneNumber = (n: number) => `+1587555${String(100 + n).padStart(4, "0")}`
 const ZONE = "America/Toronto";
 const MINUTE = 60 * 1000;
 
-/** Settings as the page sends them: a morning reminder by text message, agreed to. */
+/**
+ * Settings as the page sends them: a morning reminder by text message, agreed to. The
+ * agreement names the number its wording showed, as the server gave it.
+ */
 const MORNING_BY_TEXT = {
   timeZone: ZONE,
   morning: { on: true, at: "07:30" },
   evening: { on: false, at: "20:00" },
   email: { on: false },
-  sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION },
+  sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: PHONE },
 };
 const BY_BOTH = { ...MORNING_BY_TEXT, email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION } };
 const TEXTS_OFF = { ...MORNING_BY_TEXT, sms: { on: false } };
@@ -132,6 +135,16 @@ async function save(browser: Browser, settings: unknown = MORNING_BY_TEXT): Prom
   return (await res.json()) as Answer;
 }
 
+/** The same settings, agreed to for another number than the usual one. */
+function namingNumber<S extends { sms: { on: boolean; agreedTo?: string } }>(
+  settings: S,
+  number: string,
+): S {
+  return settings.sms.agreedTo === undefined
+    ? settings
+    : { ...settings, sms: { ...settings.sms, number } };
+}
+
 /** The same request a browser would send, to a copy of the app set up differently. */
 function elsewhere(browser: Browser, env: Bindings, method: string, path: string, body?: unknown) {
   return h.app.request(
@@ -176,11 +189,11 @@ async function confirmPhone(browser: Browser, number: string = PHONE): Promise<v
 async function byText(
   identity: FakeIdentity = ALEX,
   number: string = PHONE,
-  settings: unknown = MORNING_BY_TEXT,
+  settings: typeof MORNING_BY_TEXT = MORNING_BY_TEXT,
 ): Promise<Browser> {
   const browser = await signedIn(identity);
   await confirmPhone(browser, number);
-  await save(browser, settings);
+  await save(browser, namingNumber(settings, number));
   return browser;
 }
 
@@ -472,40 +485,179 @@ describe("giving a phone number", () => {
     expect(h.telnyx.state.calls).toBe(0);
   });
 
-  it("says so when Telnyx will not take the text, and still counts the try", async () => {
+  /** Everything about an answer that the person asking could tell apart. */
+  const told = async (res: Response) => ({
+    status: res.status,
+    type: res.headers.get("content-type"),
+    body: await res.json(),
+  });
+
+  it.each([
+    ["has replied STOP", refusal("40300")],
+    ["is not a valid number", refusal("40310")],
+    ["is not in the right form", refusal("10016")],
+    ["is not a valid number (10002)", refusal("10002")],
+    ["cannot be reached", refusal("40001")],
+    ["is a landline", refusal("40012")],
+  ])(
+    "answers as it does for a text that went when the phone %s, so nobody learns that about a phone",
+    async (_, answer) => {
+      const alex = await signedIn();
+      // The same person, the same number: once with the text sent, once with it refused
+      // for a reason that is about the phone.
+      const went = await told(await givePhone(alex));
+      expect(went.status).toBe(200);
+      expect(h.telnyx.sent).toHaveLength(1);
+
+      h.telnyx.state.refusals.push(answer);
+      const refused = await told(await givePhone(alex));
+      expect(refused).toEqual(went);
+      expect(h.telnyx.sent).toHaveLength(1);
+      expect(h.telnyx.state.calls).toBe(2);
+      expect(JSON.stringify(refused.body)).not.toMatch(/START|STOP|blocked|could not/);
+
+      // Stored as any number is, waiting for a code that will not come.
+      expect((await read(alex)).sms).toMatchObject({
+        number: PHONE,
+        confirmed: false,
+        state: "unconfirmed",
+      });
+      expect((await phoneRow())?.codeHash).toMatch(/^[0-9a-f]{64}$/);
+      // The owner can still see it: the reason is logged, and nothing else is.
+      const failed = logged.filter((line) => line.includes("reminders.phone_code_failed"));
+      expect(failed.map((line) => (JSON.parse(line) as { reason: string }).reason)).toEqual([
+        answer.code === "40300" ? "stopped_by_reply" : "undeliverable",
+      ]);
+      expect(logMentions(PHONE)).toBe(false);
+    },
+  );
+
+  it("answers the same for a phone that replied STOP to us, whoever asks and whenever", async () => {
+    const alex = await signedIn();
+    const sam = await signedIn(SAM);
+    h.telnyx.state.optedOut.add(PHONE);
+    const blocked = await told(await givePhone(alex));
+    const free = await told(await givePhone(sam, OTHER_PHONE));
+    expect(h.telnyx.sent.map((text) => text.to)).toEqual([OTHER_PHONE]);
+    // Apart from whose account it is and the number each asked about, the two answers
+    // are one answer.
+    expect(blocked.status).toBe(200);
+    const alike = JSON.stringify(blocked)
+      .replaceAll(PHONE, OTHER_PHONE)
+      .replaceAll(ALEX.email, SAM.email);
+    expect(JSON.parse(alike)).toEqual(free);
+  });
+
+  it("still counts a try that was refused because of the phone", async () => {
     const alex = await signedIn();
     for (let n = 0; n < PHONE_CODES_PER_HOUR; n++) {
       h.telnyx.state.refusals.push(refusal("40310"));
-      const res = await givePhone(alex, phoneNumber(n));
-      expect(res.status).toBe(502);
-      expect(await errorCode(res)).toBe("sms_failed");
+      expect((await givePhone(alex, phoneNumber(n))).status).toBe(200);
     }
     expect(h.telnyx.sent).toHaveLength(0);
+    expect(await h.db.select().from(phoneCodesSent)).toHaveLength(PHONE_CODES_PER_HOUR);
     // The limit was reached by tries that sent nothing.
     const res = await givePhone(alex, phoneNumber(9));
     expect(res.status).toBe(429);
     expect(h.telnyx.state.calls).toBe(PHONE_CODES_PER_HOUR);
   });
 
-  it("says so when no answer comes, or the connection fails", async () => {
-    const alex = await signedIn();
-    for (const [n, trouble] of (["down", "lost_dropped", "lost_500"] as const).entries()) {
-      h.telnyx.state.trouble.push(trouble);
-      const res = await givePhone(alex, phoneNumber(n));
-      expect(res.status, trouble).toBe(502);
-      expect(await errorCode(res)).toBe("sms_failed");
-    }
-  });
+  const OUR_FAULT =
+    "We could not send the text just now. The problem is on our side, not with your number. Please try again later.";
 
-  it("tells someone whose phone replied STOP what to do first", async () => {
+  it.each<[string, Refusal | Trouble]>([
+    ["our number is not verified", refusal("40329")],
+    ["our key is wrong", refusal("10009")],
+    ["the account is out of money", refusal("20100")],
+    ["Telnyx says too many requests", refusal("10011")],
+    ["Telnyx says too many requests, with no code", { status: 429 }],
+    ["Telnyx has a fault", { status: 500 }],
+    ["Telnyx cannot be reached", "down"],
+    ["the answer is lost on the way back", "lost_dropped"],
+    ["the answer is a fault after the text went", "lost_500"],
+  ])(
+    "says the fault is ours, and not the number's, when %s; the try still counts",
+    async (_, answer) => {
+      // Someone with a confirmed number and texts on, who gives another.
+      const alex = await byText();
+      h.telnyx.reset();
+      if (typeof answer === "string") h.telnyx.state.trouble.push(answer);
+      else h.telnyx.state.refusals.push(answer);
+
+      const res = await givePhone(alex, OTHER_PHONE);
+      expect(res.status).toBe(502);
+      expect(await problem(res)).toEqual({ code: "sms_failed", message: OUR_FAULT });
+      // Nothing in the words sends the person off to check a number that is fine, or
+      // names the number our texts come from.
+      expect(OUR_FAULT).not.toMatch(/check/i);
+      expect(OUR_FAULT).not.toMatch(/[0-9]/);
+
+      // The new number is stored all the same, in place of the old one, unconfirmed,
+      // with texts off. The page relies on this to show the code step.
+      const now = await read(alex);
+      expect(now.sms).toMatchObject({
+        number: OTHER_PHONE,
+        confirmed: false,
+        state: "unconfirmed",
+      });
+      expect(now.settings.sms).toEqual({ on: false, stopped: null });
+      expect(await h.db.select().from(phoneCodesSent)).toHaveLength(2);
+      expect(logged.some((line) => line.includes("reminders.phone_code_failed"))).toBe(true);
+      expect(logMentions(OTHER_PHONE)).toBe(false);
+    },
+  );
+
+  it("vouches for neither side when Telnyx gives a code the app does not know", async () => {
     const alex = await signedIn();
-    h.telnyx.state.optedOut.add(PHONE);
+    h.telnyx.state.refusals.push(refusal("99999"));
     const res = await givePhone(alex);
     expect(res.status).toBe(502);
-    const { code, message } = await problem(res);
-    expect(code).toBe("sms_failed");
-    expect(message).toContain("START");
-    expect(message).toContain(SMS_FROM);
+    expect(await problem(res)).toEqual({
+      code: "sms_failed",
+      message: "We could not send the text. Check the number, or try again later.",
+    });
+    expect((await read(alex)).sms).toMatchObject({ number: PHONE, state: "unconfirmed" });
+  });
+
+  it("says the fault is ours when no answer comes in time", async () => {
+    const alex = await signedIn();
+    // The ten seconds the app gives Telnyx for this text, shortened.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(30));
+    h.telnyx.state.trouble.push("silent");
+    const res = await givePhone(alex);
+    expect(res.status).toBe(502);
+    expect(await problem(res)).toEqual({ code: "sms_failed", message: OUR_FAULT });
+  });
+
+  it("lets someone who has a number see it, keep texts on or remove it while texts are not set up", async () => {
+    const alex = await byText();
+    await waitingText();
+    const env = { ...h.env, TELNYX_API_KEY: "replace-me" };
+
+    const shown = (await (await elsewhere(alex, env, "GET", "/api/reminders")).json()) as Answer;
+    expect(shown.sms).toEqual({
+      number: PHONE,
+      confirmed: true,
+      state: "not_set_up",
+      from: null,
+      postalAddress: null,
+    });
+    expect(shown.settings.sms).toEqual({ on: true, stopped: null });
+
+    // Texts were on already, so leaving them on is no new consent and is not refused.
+    const kept = await elsewhere(alex, env, "PUT", "/api/reminders", TEXTS_ON_AGAIN);
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as Answer).settings.sms.on).toBe(true);
+
+    const removed = await elsewhere(alex, env, "DELETE", "/api/reminders/phone");
+    expect(removed.status).toBe(200);
+    const after = (await removed.json()) as Answer;
+    expect(after.sms).toMatchObject({ number: null, confirmed: false, state: "not_set_up" });
+    expect(after.settings.sms).toEqual({ on: false, stopped: null });
+    expect(await h.db.select().from(phones)).toHaveLength(0);
+    expect(await deliveries()).toHaveLength(0);
+    expect(h.telnyx.state.calls).toBe(1);
   });
 
   it("belongs to one person only, though two people may share a phone", async () => {
@@ -957,7 +1109,7 @@ describe("removing or replacing a phone number", () => {
     // Confirming a number does not switch texts on: that takes agreeing again.
     expect((await read(alex)).settings.sms.on).toBe(false);
     expect(await errorCode(await alex.send("PUT", "/api/reminders", TEXTS_ON_AGAIN))).toBe(
-      "agreement_needed",
+      "sms_agreement_needed",
     );
   });
 
@@ -1008,14 +1160,15 @@ describe("switching text-message reminders on", () => {
     for (const agreedTo of [undefined, "2020-01-01", ""]) {
       const res = await alex.send("PUT", "/api/reminders", {
         ...MORNING_BY_TEXT,
-        sms: { on: true, ...(agreedTo === undefined ? {} : { agreedTo }) },
+        sms: { on: true, number: PHONE, ...(agreedTo === undefined ? {} : { agreedTo }) },
       });
       expect(res.status).toBe(409);
-      const { code, message } = await problem(res);
-      expect(code).toBe("agreement_needed");
-      // The same code as for email: the words say which is meant.
-      expect(message).toContain("text message");
-      expect(message).not.toContain("email");
+      // A code of its own, so the page need not read the words to know which route
+      // is meant.
+      expect(await problem(res)).toEqual({
+        code: "sms_agreement_needed",
+        message: "Read how text message reminders work and agree before switching them on.",
+      });
     }
     expect(await h.db.select().from(reminderSettings)).toHaveLength(0);
 
@@ -1024,16 +1177,80 @@ describe("switching text-message reminders on", () => {
       ...BY_BOTH,
       sms: { on: true, agreedTo: undefined },
     });
-    expect((await problem(emailOnly)).message).toContain("text message");
+    expect(await errorCode(emailOnly)).toBe("sms_agreement_needed");
     const textOnly = await alex.send("PUT", "/api/reminders", {
       ...BY_BOTH,
       email: { on: true },
     });
-    const emailProblem = await problem(textOnly);
-    expect(emailProblem.code).toBe("agreement_needed");
-    expect(emailProblem.message).toContain("email");
-    expect(emailProblem.message).not.toContain("text message");
+    expect(await problem(textOnly)).toEqual({
+      code: "agreement_needed",
+      message: "Read how email reminders work and agree before switching them on.",
+    });
     expect(await h.db.select().from(reminderSettings)).toHaveLength(0);
+  });
+
+  it("needs the agreement to name the number that is confirmed now", async () => {
+    const CHANGED = {
+      code: "sms_number_changed",
+      message:
+        "Your mobile number has changed. Read how text message reminders work again and agree.",
+    };
+    const alex = await signedIn();
+    // One number confirmed, and its wording read in a page that stays open. Then
+    // another number is given and confirmed somewhere else.
+    await confirmPhone(alex);
+    await confirmPhone(alex, OTHER_PHONE);
+
+    // The open page agrees, to wording that named the first number.
+    const stale = await alex.send("PUT", "/api/reminders", MORNING_BY_TEXT);
+    expect(stale.status).toBe(409);
+    expect(await problem(stale)).toEqual(CHANGED);
+    // Nothing is half-saved: not the times, and no record of an agreement.
+    expect(await h.db.select().from(reminderSettings)).toHaveLength(0);
+    expect(await h.db.select().from(reminders)).toHaveLength(0);
+
+    // An agreement that names no number at all is no better, nor is one that names
+    // the right number in another form than the server gave it.
+    for (const number of [undefined, "", "416-555-0188", OTHER_PHONE.slice(1)]) {
+      const res = await alex.send("PUT", "/api/reminders", {
+        ...MORNING_BY_TEXT,
+        sms: {
+          on: true,
+          agreedTo: SMS_AGREEMENT_VERSION,
+          ...(number === undefined ? {} : { number }),
+        },
+      });
+      expect(res.status, String(number)).toBe(409);
+      expect(await problem(res)).toEqual(CHANGED);
+    }
+    // Old wording is still the first thing wrong, whatever number it names.
+    const oldWording = await alex.send("PUT", "/api/reminders", {
+      ...MORNING_BY_TEXT,
+      sms: { on: true, agreedTo: "2020-01-01", number: PHONE },
+    });
+    expect(await errorCode(oldWording)).toBe("sms_agreement_needed");
+    expect(await h.db.select().from(reminderSettings)).toHaveLength(0);
+
+    // Naming the number that is confirmed now, it is saved.
+    const saved = await save(alex, namingNumber(MORNING_BY_TEXT, OTHER_PHONE));
+    expect(saved.settings.sms).toEqual({ on: true, stopped: null });
+    expect(await settingsRow()).toMatchObject({ smsOn: true, smsAgreedTo: SMS_AGREEMENT_VERSION });
+
+    // Only switching on is agreeing. Leaving texts on, or switching them off, names
+    // no number, and one that is named then is not looked at.
+    await save(alex, TEXTS_ON_AGAIN);
+    await save(alex, { ...MORNING_BY_TEXT, sms: { on: true, number: PHONE } });
+    await save(alex, { ...MORNING_BY_TEXT, sms: { on: false, number: PHONE } });
+    expect((await read(alex)).settings.sms.on).toBe(false);
+
+    // What is sent must still be the right shape.
+    for (const number of [7805550123, null, "7".repeat(41)]) {
+      const res = await alex.send("PUT", "/api/reminders", {
+        ...MORNING_BY_TEXT,
+        sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION, number },
+      });
+      expect(res.status, String(number)).toBe(400);
+    }
   });
 
   it("needs text messages to be set up", async () => {
@@ -1076,7 +1293,7 @@ describe("switching text-message reminders on", () => {
       ...MORNING_BY_TEXT,
       sms: { on: true },
     });
-    expect(await errorCode(again)).toBe("agreement_needed");
+    expect(await errorCode(again)).toBe("sms_agreement_needed");
     await new Promise((resolve) => setTimeout(resolve, 5));
     await save(alex);
     const second = await settingsRow();
@@ -1146,7 +1363,7 @@ describe("switching text-message reminders on", () => {
       const saved = await save(alex, {
         ...MORNING_BY_TEXT,
         email: { on: email, agreedTo: EMAIL_AGREEMENT_VERSION },
-        sms: { on: sms, agreedTo: SMS_AGREEMENT_VERSION },
+        sms: { on: sms, agreedTo: SMS_AGREEMENT_VERSION, number: PHONE },
       });
       expect(saved.settings.email.on).toBe(email);
       expect(saved.settings.sms.on).toBe(sms);
@@ -1327,20 +1544,25 @@ describe("the reminder job, by text message", () => {
     expect(await deliveries()).toHaveLength(2);
   });
 
+  const CHANGES = [
+    { ...MORNING_BY_TEXT, morning: { on: true, at: "08:30" } },
+    { ...MORNING_BY_TEXT, morning: { on: false, at: "07:30" } },
+    { ...MORNING_BY_TEXT, timeZone: "America/St_Johns" },
+  ];
+
   it("drops a text still waiting to go when its time is changed or it is switched off", async () => {
-    for (const change of [
-      { ...MORNING_BY_TEXT, morning: { on: true, at: "07:45" } },
-      { ...MORNING_BY_TEXT, morning: { on: false, at: "07:30" } },
-      { ...MORNING_BY_TEXT, timeZone: "America/St_Johns" },
-    ]) {
+    for (const change of CHANGES) {
       await h.reset();
       const alex = await byText();
       h.telnyx.reset();
       const due = await dueAt();
-      // Planned, refused for now, and so waiting for the next run.
-      h.telnyx.state.refusals.push(refusal("10011"));
+      // Planned and waiting. It has not been tried, or has only been turned away by a
+      // refusal of everything, which is a plain "no": Telnyx has certainly not sent it.
+      h.telnyx.state.refusals.push(refusal("20100"));
       await runAt(after(due, 1));
-      expect(await deliveries()).toMatchObject([{ channel: "sms", status: "queued" }]);
+      expect(await deliveries()).toMatchObject([
+        { channel: "sms", status: "queued", reason: "sender_funds", attempts: 0 },
+      ]);
 
       await save(alex, { ...change, sms: { on: true } });
       expect(await deliveries()).toHaveLength(0);
@@ -1348,6 +1570,101 @@ describe("the reminder job, by text message", () => {
       expect(h.telnyx.sent, JSON.stringify(change.morning)).toHaveLength(0);
     }
   });
+
+  it("keeps the record of a text that may already have gone when its time is changed or it is switched off", async () => {
+    for (const change of CHANGES) {
+      await h.reset();
+      const alex = await byText(ALEX, PHONE, BY_BOTH);
+      h.telnyx.reset();
+      const due = await dueAt();
+      // Telnyx took the text and sent it, and the app never heard so. The email was
+      // plainly refused for now, so nothing of it has gone.
+      h.telnyx.state.trouble.push("lost_500");
+      h.email.state.failures.push("E_RATE_LIMIT_EXCEEDED");
+      await runAt(after(due, 1));
+      expect(await deliveries()).toMatchObject([
+        { channel: "email", status: "queued", attempts: 1 },
+        { channel: "sms", status: "queued", reason: "sender_error", attempts: 1 },
+      ]);
+
+      await save(alex, { ...change, email: { on: true }, sms: { on: true } });
+      // The text is not asked again, and its row stays: that is what keeps the day
+      // from being given a second one. The email is simply dropped, as before.
+      const [kept, ...others] = await deliveries();
+      expect(others, JSON.stringify(change)).toEqual([]);
+      expect(kept).toMatchObject({
+        channel: "sms",
+        day: wallTime(due, ZONE).day,
+        status: "skipped",
+        reason: "changed",
+        attempts: 1,
+      });
+    }
+  });
+
+  it("cannot send two texts in one day when the time is moved after a text whose answer was lost", async () => {
+    const alex = await byText();
+    h.telnyx.reset();
+    const due = await dueAt();
+    // 07:30: the text goes, and its answer is lost on the way back.
+    h.telnyx.state.trouble.push("lost_500");
+    await runAt(after(due, 1));
+    expect(h.telnyx.sent).toHaveLength(1);
+
+    // 07:32: having just had the text, the person moves the reminder an hour later.
+    await save(alex, { ...MORNING_BY_TEXT, morning: { on: true, at: "08:30" }, sms: { on: true } });
+    // As if that save had been made at 07:32 on the day the text went.
+    const later = after(due, 60);
+    await h.db.update(reminders).set({ nextAt: later }).where(eq(reminders.kind, "morning"));
+    expect(wallTime(later, ZONE)).toEqual({ day: wallTime(due, ZONE).day, time: "08:30" });
+
+    // 08:30 the same day: nothing more goes, then or later.
+    await runAt(after(later, 1));
+    await runAt(after(later, 6));
+    expect(h.telnyx.sent).toHaveLength(1);
+    expect(h.telnyx.state.calls).toBe(1);
+    expect(await deliveries()).toMatchObject([{ status: "skipped", reason: "changed" }]);
+    // The next day's goes as usual.
+    await runAt(after(await dueAt(), 1));
+    expect(h.telnyx.sent).toHaveLength(2);
+  });
+
+  it.each<[string, (alex: Browser) => Promise<Response>, string]>([
+    ["the number is removed", (alex) => alex.send("DELETE", "/api/reminders/phone"), PHONE],
+    ["the number is given again", (alex) => givePhone(alex), PHONE],
+    ["another number is given", (alex) => givePhone(alex, OTHER_PHONE), OTHER_PHONE],
+    ["the phone replies STOP", () => signedHook(h.telnyx.received(PHONE, "STOP", "STOP")), PHONE],
+  ])(
+    "cannot send two texts in one day when %s after a text whose answer was lost",
+    async (_, act, number) => {
+      const alex = await byText();
+      h.telnyx.reset();
+      const due = await dueAt();
+      h.telnyx.state.trouble.push("lost_500");
+      await runAt(after(due, 1));
+      expect(h.telnyx.sent).toHaveLength(1);
+
+      expect((await act(alex)).status).toBe(200);
+      // The row is kept, marked as not to be sent: the day stays taken.
+      expect(await deliveries()).toMatchObject([
+        { channel: "sms", status: "skipped", reason: "changed", attempts: 1 },
+      ]);
+
+      // The person confirms a number again where they need to, switches texts back on,
+      // and the reminder comes due once more that same day.
+      if (!(await read(alex)).sms.confirmed) {
+        if ((await read(alex)).sms.number === null) await givePhone(alex, number);
+        expect((await enterCode(alex, codeTextedTo(number))).status).toBe(200);
+      }
+      await save(alex, namingNumber(MORNING_BY_TEXT, number));
+      const later = after(due, 60);
+      await h.db.update(reminders).set({ nextAt: later }).where(eq(reminders.kind, "morning"));
+      const codes = h.telnyx.sent.filter((text) => text.text.includes("your code is")).length;
+      await runAt(after(later, 1));
+      expect(h.telnyx.sent.filter((text) => !text.text.includes("your code is"))).toHaveLength(1);
+      expect(h.telnyx.sent).toHaveLength(1 + codes);
+    },
+  );
 });
 
 describe("what the job makes of each answer from Telnyx", () => {
@@ -1427,7 +1744,8 @@ describe("what the job makes of each answer from Telnyx", () => {
       channel: "sms",
       status: expected.delivery,
       reason: expected.reason,
-      attempts: 1,
+      // A refusal of everything that leaves the text waiting was not a try of its own.
+      attempts: expected.halts && expected.delivery === "queued" ? 0 : 1,
     });
     // After a refusal of everything the other person's text is not even tried.
     // After any other, it goes as usual.
@@ -1493,6 +1811,63 @@ describe("what the job makes of each answer from Telnyx", () => {
     await runAt(after(due, REMINDER_GRACE_MINUTES + 1));
     expect(h.telnyx.sent).toHaveLength(0);
     expect(await deliveries()).toMatchObject([{ status: "missed", reason: "late" }]);
+  });
+
+  it("has all its tries left after a refusal of everything: those were not tries of its own", async () => {
+    await byText();
+    h.telnyx.reset();
+    const due = await dueAt();
+    // Three runs with no money in the account, as many as a text has tries.
+    h.telnyx.state.refusals.push(...Array.from({ length: 3 }, () => refusal("20100")));
+    for (let run = 0; run < 3; run++) {
+      await runAt(after(due, 1 + run * 5));
+      expect(await deliveries()).toMatchObject([
+        { status: "queued", reason: "sender_funds", attempts: 0 },
+      ]);
+    }
+    // The account is topped up. An ordinary "not now" then gets the usual tries: the
+    // second still leaves it waiting, and the third try sends it.
+    h.telnyx.state.refusals.push({ status: 500 }, refusal("10011"));
+    await runAt(after(due, 16));
+    expect(await deliveries()).toMatchObject([
+      { status: "queued", reason: "sender_error", attempts: 1 },
+    ]);
+    await runAt(after(due, 21));
+    expect(await deliveries()).toMatchObject([
+      { status: "queued", reason: "rate_limited", attempts: 2 },
+    ]);
+    await runAt(after(due, 26));
+    const [delivery] = await deliveries();
+    expect(delivery).toMatchObject({ status: "sent", attempts: MAX_REMINDER_ATTEMPTS });
+    expect(h.telnyx.sent).toHaveLength(1);
+    // Every request was for the same message.
+    expect(new Set(h.telnyx.state.keys)).toEqual(new Set([delivery?.id]));
+  });
+
+  it("neither loses nor wins back a try of its own when a refusal of everything comes between them", async () => {
+    await byText();
+    h.telnyx.reset();
+    const due = await dueAt();
+    h.telnyx.state.refusals.push(
+      { status: 500 },
+      refusal("20100"),
+      refusal("10011"),
+      refusal("10011"),
+    );
+    const seen: string[] = [];
+    for (let run = 0; run < 5; run++) {
+      await runAt(after(due, 1 + run * 5));
+      const [delivery] = await deliveries();
+      seen.push(`${delivery?.status} ${delivery?.reason} ${delivery?.attempts}`);
+    }
+    expect(seen).toEqual([
+      "queued sender_error 1",
+      "queued sender_funds 1",
+      "queued rate_limited 2",
+      `failed rate_limited ${MAX_REMINDER_ATTEMPTS}`,
+      `failed rate_limited ${MAX_REMINDER_ATTEMPTS}`,
+    ]);
+    expect(h.telnyx.state.calls).toBe(4);
   });
 
   it.each<[Trouble]>([["lost_500"], ["lost_dropped"]])(
@@ -1726,6 +2101,109 @@ describe("one route's trouble and the other route", () => {
     expect(h.telnyx.sent.map((text) => text.to)).toEqual([PHONE]);
   });
 
+  /** Many reminders of one person's, each for a different day, all waiting since `due`. */
+  async function manyWaiting(identity: typeof ALEX, channel: string, due: Date, count: number) {
+    const id = await userId(identity);
+    await h.db.insert(reminderDeliveries).values(
+      Array.from({ length: count }, (_, n) => ({
+        userId: id,
+        kind: "morning",
+        day: new Date(Date.UTC(2020, 0, 1 + n)).toISOString().slice(0, 10),
+        channel,
+        dueAt: due,
+      })),
+    );
+  }
+  /** A sender that never answers. */
+  const silent = { send: () => new Promise<never>(() => undefined) };
+
+  it("texts that get no answer do not use up the run: a later email still goes in it", async () => {
+    await byText(ALEX, PHONE, BY_BOTH);
+    h.telnyx.reset();
+    const due = await dueAt();
+    // More texts waiting, all older than the email, than the whole run has time for:
+    // each takes its full 50 milliseconds, and the run has 3000. The numbers leave a
+    // slow machine a second and a half to do everything else.
+    await manyWaiting(ALEX, "sms", after(due, -10), 60);
+
+    const counts = await sendDueReminders(h.db, h.env, {
+      now: after(due, 1),
+      email: cloudflareEmail(h.env.EMAIL),
+      sms: silent,
+      sendTimeout: 50,
+      budget: 3000,
+    });
+    // Texts had their half of the run and no more. The email went in the other half.
+    expect(h.email.sent.map((message) => message.to)).toEqual([ALEX.email]);
+    expect(counts.sent).toBe(1);
+    expect(counts.put_back).toBeGreaterThan(0);
+    expect(counts.put_back).toBeLessThan(45);
+    // No "not now" is turned into a refusal of everything by this: each text that was
+    // tried is waiting, to be asked again with the same key.
+    const texts = (await deliveries()).filter((d) => d.channel === "sms");
+    expect(new Set(texts.map((d) => `${d.status} ${d.reason}`))).toEqual(
+      new Set(["queued sender_error", "queued null"]),
+    );
+  });
+
+  it("emails that get no answer do not use up the run: a later text still goes in it", async () => {
+    await byText(ALEX, PHONE, BY_BOTH);
+    h.telnyx.reset();
+    const due = await dueAt();
+    await manyWaiting(ALEX, "email", after(due, -10), 60);
+
+    const counts = await sendDueReminders(h.db, h.env, {
+      now: after(due, 1),
+      email: silent,
+      sms: telnyxSms(h.network, TELNYX_API_KEY),
+      sendTimeout: 50,
+      budget: 3000,
+    });
+    expect(h.telnyx.sent.map((text) => text.to)).toEqual([PHONE]);
+    expect(counts.sent).toBe(1);
+    expect(counts.failed).toBeGreaterThan(0);
+    expect(counts.failed).toBeLessThan(45);
+  });
+
+  it("a route with nothing waiting takes no share: the other has the whole run", async () => {
+    // Texts only, so nothing is waiting to go by email. Fifty at 50 milliseconds each
+    // is more than half of the run's 4000, and less than all of it.
+    await byText();
+    h.telnyx.reset();
+    const due = await dueAt();
+    await manyWaiting(ALEX, "sms", after(due, -10), 50);
+
+    const counts = await sendDueReminders(h.db, h.env, {
+      now: after(due, 1),
+      email: cloudflareEmail(h.env.EMAIL),
+      sms: silent,
+      sendTimeout: 50,
+      budget: 4000,
+    });
+    expect(h.email.sent).toHaveLength(0);
+    expect(counts.put_back).toBeGreaterThan(45);
+  });
+
+  it("a long queue of texts does not use up the run's count of sends: a later email still goes", async () => {
+    // Sam switched texts off after these were planned, so each is passed over quickly.
+    const sam = await signedIn(SAM);
+    await save(sam, TEXTS_OFF);
+    await byText(ALEX, PHONE, BY_BOTH);
+    h.telnyx.reset();
+    const due = await dueAt();
+    // As many texts as one run takes by one route when both routes have something
+    // waiting, every one of them due before the email.
+    await manyWaiting(SAM, "sms", after(due, -10), 250);
+
+    await runAt(after(due, 1));
+    expect(h.email.sent.map((message) => message.to)).toEqual([ALEX.email]);
+    // Alex's own text waits for the next run, which is minutes away.
+    expect(h.telnyx.sent).toHaveLength(0);
+    await runAt(after(due, 6));
+    expect(h.telnyx.sent.map((text) => text.to)).toEqual([PHONE]);
+    expect(h.email.sent).toHaveLength(1);
+  });
+
   it("a number that cannot be texted leaves that person's email alone", async () => {
     const alex = await byText(ALEX, PHONE, BY_BOTH);
     h.telnyx.reset();
@@ -1798,7 +2276,7 @@ describe("the webhook Telnyx calls", () => {
     // Switching back on is the person's call, takes agreeing again, and clears it.
     expect(
       await errorCode(await alex.send("PUT", "/api/reminders", { ...BY_BOTH, sms: { on: true } })),
-    ).toBe("agreement_needed");
+    ).toBe("sms_agreement_needed");
     expect((await save(alex, BY_BOTH)).settings.sms).toEqual({ on: true, stopped: null });
   });
 
@@ -1859,13 +2337,56 @@ describe("the webhook Telnyx calls", () => {
     expect(await textsOn()).toEqual([true, true, true]);
   });
 
-  it("acts on a STOP for a number that was given and never confirmed", async () => {
+  it("takes a STOP from someone who has a number and has never saved any reminders", async () => {
+    // A number confirmed, and nothing else: there is no row of settings to change.
+    const alex = await signedIn();
+    await confirmPhone(alex);
+    expect(await settingsRow()).toBeUndefined();
+    h.telnyx.reset();
+    logged.length = 0;
+
+    const res = await signedHook(h.telnyx.received(PHONE, "STOP", "STOP"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    // Nothing was on, so nothing was switched off, and the log does not say otherwise.
+    const [line] = logged.filter((entry) => entry.includes('"telnyx.webhook"'));
+    expect(JSON.parse(line ?? "{}")).toMatchObject({ eventType: "message.received", stopped: 0 });
+    expect(await settingsRow()).toBeUndefined();
+    expect((await read(alex)).settings.sms).toEqual({ on: false, stopped: null });
+    expect((await read(alex)).sms).toMatchObject({ number: PHONE, state: "ready" });
+
+    // Telnyx blocks the phone all the same. Switching texts on works, and the first
+    // text is then refused, which is when the page learns to say why.
+    h.telnyx.state.optedOut.add(PHONE);
+    expect((await save(alex)).settings.sms).toEqual({ on: true, stopped: null });
+    await runAt(after(await dueAt(), 1));
+    expect(h.telnyx.sent).toHaveLength(0);
+    expect(await deliveries()).toMatchObject([{ status: "failed", reason: "stopped_by_reply" }]);
+    expect((await read(alex)).settings.sms).toEqual({ on: false, stopped: "reply" });
+  });
+
+  it("counts, in its log line, only the accounts whose settings it changed", async () => {
+    await threePeople();
+    const body = h.telnyx.received(PHONE, "STOP", "STOP");
+    await signedHook(body);
+    // Telnyx sends the same event again, as it does when it is not sure we heard.
+    await signedHook(body);
+    const counts = logged
+      .filter((line) => line.includes('"telnyx.webhook"'))
+      .map((line) => (JSON.parse(line) as { stopped: number }).stopped);
+    expect(counts).toEqual([2, 0]);
+    expect(await textsOn()).toEqual([false, false, true]);
+  });
+
+  it("tells nothing to an account that gave the number and never confirmed it", async () => {
+    // Whoever typed a number has not shown the phone is theirs. If the page told them
+    // when it replied STOP, they could watch somebody else's phone from their account.
     const alex = await signedIn();
     await save(alex, TEXTS_OFF);
     await givePhone(alex);
-    await signedHook(h.telnyx.received(PHONE, "STOP", "STOP"));
-    // The phone company now blocks that phone, and the page can say so.
-    expect((await read(alex)).settings.sms).toEqual({ on: false, stopped: "reply" });
+    const res = await signedHook(h.telnyx.received(PHONE, "STOP", "STOP"));
+    expect(res.status).toBe(200);
+    expect((await read(alex)).settings.sms).toEqual({ on: false, stopped: null });
   });
 
   it("refuses anything not signed by Telnyx, just now, exactly as it arrived", async () => {
@@ -1981,7 +2502,7 @@ describe("the webhook Telnyx calls", () => {
 });
 
 describe("what is kept about a phone number", () => {
-  it("is in the person's export: the number and when it was confirmed, never the code", async () => {
+  it("is in the person's export: the number, when it was confirmed and where its code stands, never the code", async () => {
     const alex = await byText();
     const sam = await signedIn(SAM);
     await givePhone(sam, OTHER_PHONE);
@@ -1994,7 +2515,10 @@ describe("what is kept about a phone number", () => {
 
     const text = await (await alex.request("/api/account/export")).text();
     const exported = JSON.parse(text) as Record<string, Record<string, unknown>[]>;
-    expect(exported.phones).toEqual([{ number: PHONE, confirmedAt: expect.any(String) }]);
+    // Confirmed, so no code is waiting.
+    expect(exported.phones).toEqual([
+      { number: PHONE, confirmedAt: expect.any(String), codeExpiresAt: null, codeTries: 0 },
+    ]);
     expect(exported.reminder_settings).toMatchObject([
       { smsOn: true, smsAgreedTo: SMS_AGREEMENT_VERSION, smsStopped: null },
     ]);
@@ -2004,7 +2528,7 @@ describe("what is kept about a phone number", () => {
     expect(text).not.toContain(OTHER_PHONE);
     expect(alexRow?.codeHash).toMatch(/^[0-9a-f]{64}$/);
     expect(text).not.toContain(alexRow?.codeHash ?? "no hash");
-    expect(text).not.toMatch(/codeHash|code_hash|codeTries|numberKey|number_key/);
+    expect(text).not.toMatch(/codeHash|code_hash|numberKey|number_key/);
     // When each of their codes was sent, and nothing about where to.
     expect(exported.phone_codes_sent).toEqual([
       { sentAt: expect.any(String) },
@@ -2014,11 +2538,24 @@ describe("what is kept about a phone number", () => {
       expect(text).not.toContain(sent.numberKey);
     }
 
-    // One still waiting to be entered is left out too.
+    // One still waiting to be entered is left out too. What the privacy page says is
+    // kept with it is shown: when it stops working, and how many wrong tries it has had.
+    expect(await errorCode(await enterCode(sam, wrong(codeTextedTo(OTHER_PHONE))))).toBe(
+      "wrong_code",
+    );
     const samText = await (await sam.request("/api/account/export")).text();
-    expect(JSON.parse(samText).phones).toEqual([{ number: OTHER_PHONE, confirmedAt: null }]);
+    expect(JSON.parse(samText).phones).toEqual([
+      {
+        number: OTHER_PHONE,
+        confirmedAt: null,
+        codeExpiresAt: samRow?.codeExpiresAt?.toISOString(),
+        codeTries: 1,
+      },
+    ]);
+    expect(samRow?.codeHash).toMatch(/^[0-9a-f]{64}$/);
     expect(samText).not.toContain(samRow?.codeHash ?? "no hash");
     expect(samText).not.toContain(codeTextedTo(OTHER_PHONE));
+    expect(samText).not.toMatch(/codeHash|code_hash|numberKey|number_key/);
   });
 
   it("lists no phone once the number has been removed", async () => {
@@ -2030,14 +2567,55 @@ describe("what is kept about a phone number", () => {
     expect(text).not.toContain(PHONE.slice(2));
   });
 
-  it("goes when the account is deleted", async () => {
+  it("goes when the account is deleted, all but the count of codes sent, which names no account", async () => {
     const alex = await byText();
-    await byText(SAM, OTHER_PHONE);
+    const sam = await byText(SAM, OTHER_PHONE);
     await waitingText();
+    const before = await h.db.select().from(phoneCodesSent).orderBy(phoneCodesSent.sentAt);
+    expect(before.map((row) => row.userId)).toEqual([await userId(), await userId(SAM)]);
+
     expect((await alex.send("DELETE", "/api/account")).status).toBeLessThan(300);
     expect((await h.db.select().from(phones)).map((row) => row.number)).toEqual([OTHER_PHONE]);
-    expect(await h.db.select().from(phoneCodesSent)).toMatchObject([{ userId: await userId(SAM) }]);
     expect(await h.db.select().from(reminderDeliveries)).toHaveLength(0);
+    // What is left of Alex's: a time and the keyed hash of a number, tied to nobody.
+    const left = await h.db.select().from(phoneCodesSent).orderBy(phoneCodesSent.sentAt);
+    expect(left).toEqual([{ ...before[0], userId: null }, before[1]]);
+    expect(JSON.stringify(left)).not.toContain(PHONE);
+    expect(JSON.stringify(left)).not.toContain(PHONE.slice(2));
+
+    // It is in nobody's download: Sam's still shows Sam's own one code and no more.
+    const exported = JSON.parse(await (await sam.request("/api/account/export")).text());
+    expect(exported.phone_codes_sent).toEqual([{ sentAt: expect.any(String) }]);
+
+    // And it goes like any other, a day after the code was sent.
+    await minutesPass(24 * 60 + 1);
+    await runScheduled(h.env, { cron: HOUSEKEEPING_CRON, fetch: h.auth0.fetch });
+    expect(await h.db.select().from(phoneCodesSent)).toHaveLength(0);
+  });
+
+  it("cannot be used to pester a phone by deleting the account and starting another", async () => {
+    // Three codes to somebody else's phone, which is all that phone may be sent in a day.
+    const first = await signedIn();
+    for (let n = 0; n < PHONE_CODES_PER_NUMBER_PER_DAY; n++) {
+      expect((await givePhone(first)).status).toBe(200);
+    }
+    expect((await first.send("DELETE", "/api/account")).status).toBeLessThan(300);
+    expect(await h.db.select().from(users)).toHaveLength(0);
+
+    // The same person signs up again, with the same address, and asks for a fourth.
+    const second = await signedIn();
+    expect(await phoneRow()).toBeUndefined();
+    const res = await givePhone(second);
+    expect(res.status).toBe(429);
+    expect(await errorCode(res)).toBe("too_many_codes");
+    expect(h.telnyx.sent.filter((text) => text.to === PHONE)).toHaveLength(
+      PHONE_CODES_PER_NUMBER_PER_DAY,
+    );
+    expect(await phoneRow()).toBeUndefined();
+    // Anyone else is refused for that phone too. Another phone is another matter, and
+    // the new account's own limits start where any new account's do.
+    expect((await givePhone(await signedIn(SAM))).status).toBe(429);
+    expect((await givePhone(second, OTHER_PHONE)).status).toBe(200);
   });
 
   it("never reaches the logs: not the number, the code, or Telnyx's words about either", async () => {

@@ -27,6 +27,7 @@ type Reader = (db: Db, userId: string) => PromiseLike<unknown[]>;
  * A test compares this list with the database itself: a new table that points at
  * `users` fails the build until it is added here, and until deleting the user also
  * deletes its rows. So nothing can be left out of an export or survive a deletion.
+ * The test allows one exception by name, `phone_codes_sent`, described below.
  */
 export const USER_DATA_TABLES = {
   consents: (db, userId) =>
@@ -174,16 +175,25 @@ export const USER_DATA_TABLES = {
       })
       .from(reminderSettings)
       .where(eq(reminderSettings.userId, userId)),
-  // The number given for text messages and when it was confirmed. The stored form of
-  // a code waiting to be entered is left out: it is a key to confirming the number.
+  // The number given for text messages and when it was confirmed. Of a code waiting
+  // to be entered: when it stops working and how many wrong tries it has had. The
+  // stored form of the code itself is left out: it is a key to confirming the number.
   phones: (db, userId) =>
     db
-      .select({ number: phones.number, confirmedAt: phones.confirmedAt })
+      .select({
+        number: phones.number,
+        confirmedAt: phones.confirmedAt,
+        codeExpiresAt: phones.codeExpiresAt,
+        codeTries: phones.codeTries,
+      })
       .from(phones)
       .where(eq(phones.userId, userId)),
   // When a code was texted at this person's request, kept for a day to limit how many
   // can be sent. Which number each went to is stored only as a keyed hash, a value of
-  // ours that means nothing to anyone else, so it is left out.
+  // ours that means nothing to anyone else, so it is left out. This is the one table
+  // whose rows are not deleted with the account: they lose the account instead, and
+  // go when their day is up (see `phoneCodesSent` in the schema). A row that has lost
+  // its account is nobody's, and is in nobody's export.
   phone_codes_sent: (db, userId) =>
     db
       .select({ sentAt: phoneCodesSent.sentAt })

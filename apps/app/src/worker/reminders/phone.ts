@@ -7,6 +7,7 @@ import {
   PHONE_CODES_PER_HOUR,
   PHONE_CODES_PER_NUMBER_PER_DAY,
 } from "../../shared/reminders.ts";
+import { setAsideTriedTexts } from "./store.ts";
 
 /*
  * A person's phone number for text-message reminders, and the code that proves the
@@ -83,13 +84,24 @@ function newCode(): string {
 const takeTurns = (tx: Pick<Db, "execute">, userId: string) =>
   tx.execute(sql`select 1 from users where id = ${userId} for no key update`);
 
-/** Texts still waiting to go to this person. They were for a number now gone or stopped. */
-const queuedTexts = (userId: string) =>
-  and(
-    eq(reminderDeliveries.userId, userId),
+/**
+ * Takes away the texts still waiting to go to these people: they were for a number now
+ * gone or stopped. One that has been tried may already have gone, so it is kept, marked
+ * as not to be sent, and its day stays taken (see `setAsideTriedTexts`).
+ */
+async function dropQueuedTexts(
+  tx: Pick<Db, "update" | "delete">,
+  userIds: string[],
+  now: Date,
+): Promise<void> {
+  const waiting = and(
+    inArray(reminderDeliveries.userId, userIds),
     eq(reminderDeliveries.channel, "sms"),
     eq(reminderDeliveries.status, "queued"),
   );
+  await setAsideTriedTexts(tx, waiting, now);
+  await tx.delete(reminderDeliveries).where(waiting);
+}
 
 export async function readPhone(db: Db, userId: string) {
   const [phone] = await db.select().from(phones).where(eq(phones.userId, userId));
@@ -166,7 +178,7 @@ export async function startPhoneCheck(
         updatedAt: now,
       })
       .where(eq(reminderSettings.userId, userId));
-    await tx.delete(reminderDeliveries).where(queuedTexts(userId));
+    await dropQueuedTexts(tx, [userId], now);
     return { code };
   });
 }
@@ -236,7 +248,7 @@ export async function removePhone(db: Db, userId: string, now: Date): Promise<vo
       .update(reminderSettings)
       .set({ smsOn: false, smsStopped: null, updatedAt: now })
       .where(eq(reminderSettings.userId, userId));
-    await tx.delete(reminderDeliveries).where(queuedTexts(userId));
+    await dropQueuedTexts(tx, [userId], now);
   });
 }
 
@@ -255,29 +267,41 @@ export async function forgetOldPhoneCodes(db: Db, now: Date = new Date()): Promi
 /**
  * A phone replied STOP. Text-message reminders are switched off for every account
  * that has that number, confirmed or not, because the phone company now blocks our
- * texts to it whichever account they are for. Answers how many accounts that was.
+ * texts to it whichever account they are for.
+ *
+ * The reason is kept with a person's reminder settings, and someone who has given a
+ * number but never saved any settings has no such row: for them nothing is recorded
+ * here. Nothing of theirs was on. If they switch texts on later, the first one is
+ * refused by Telnyx and the reason is recorded then (see `deliver` in `run.ts`).
+ *
+ * Answers how many accounts' settings this changed. An account that was already off,
+ * for this reason, is not counted: Telnyx sends an event again when it is not sure it
+ * was heard.
  */
 export async function stopTextsTo(db: Db, number: string, now: Date): Promise<number> {
   return db.transaction(async (tx) => {
     const people = await tx
-      .select({ userId: phones.userId })
+      .select({ userId: phones.userId, confirmedAt: phones.confirmedAt })
       .from(phones)
       .where(eq(phones.number, number));
     const ids = people.map((person) => person.userId);
     if (ids.length === 0) return 0;
-    await tx
+    // Only someone who has shown the phone is theirs is told that it replied STOP.
+    // An account that merely typed the number has texts off already, and must not be
+    // able to watch for what somebody else's phone does.
+    const proven = people.filter((person) => person.confirmedAt !== null).map((p) => p.userId);
+    if (proven.length === 0) return 0;
+    const changed = await tx
       .update(reminderSettings)
       .set({ smsOn: false, smsStopped: "reply", updatedAt: now })
-      .where(inArray(reminderSettings.userId, ids));
-    await tx
-      .delete(reminderDeliveries)
       .where(
         and(
-          inArray(reminderDeliveries.userId, ids),
-          eq(reminderDeliveries.channel, "sms"),
-          eq(reminderDeliveries.status, "queued"),
+          inArray(reminderSettings.userId, proven),
+          sql`(${reminderSettings.smsOn} or ${reminderSettings.smsStopped} is distinct from 'reply')`,
         ),
-      );
-    return ids.length;
+      )
+      .returning({ userId: reminderSettings.userId });
+    await dropQueuedTexts(tx, ids, now);
+    return changed.length;
   });
 }

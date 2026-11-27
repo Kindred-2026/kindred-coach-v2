@@ -75,9 +75,9 @@ export function Privacy() {
             for each coach reply its size and how long it took, and for reminders how many were sent
             and a code for any that failed, never the address or the mobile number they went to.
             When a reply to one of our texts reaches us, the log says what kind of event it was and
-            how many accounts had text message reminders switched off by it, never the number or the
-            words of the reply. The 6-digit code texted to you is never logged. Never anything you
-            or the coach write. No log entry records that crisis helplines were shown.
+            how many accounts' reminder settings it changed, never the number or the words of the
+            reply. The 6-digit code texted to you is never logged. Never anything you or the coach
+            write. No log entry records that crisis helplines were shown.
           </li>
         </ul>
         <p>
@@ -138,11 +138,15 @@ export function Privacy() {
         <p>
           If you reply STOP to one of our texts, the phone companies that carry them block our texts
           to your phone. When we are told of your reply, we switch text message reminders off for
-          every account that has that number, and the Reminders page says so. To start again, first
-          text START from that phone to the number our texts come from, which lifts the block. Then
-          switch text message reminders back on on the Reminders page, where you are asked to agree
-          again. Nobody reads a reply to one of our texts. Our server looks only at whether a reply
-          is a word such as STOP, and does not keep it.
+          every account that has that number. The Reminders page of each of those accounts then says
+          so, if reminder settings have ever been saved there. An account that has the number and
+          has never saved any reminder settings has nothing switched on, and nothing is noted for
+          it; if text message reminders are switched on there later while the block is still in
+          place, the first text is refused, they are switched off again, and the page says so then.
+          To start again, first text START from that phone to the number our texts come from, which
+          lifts the block. Then switch text message reminders back on on the Reminders page, where
+          you are asked to agree again. Nobody reads a reply to one of our texts. Our server looks
+          only at whether a reply is a word such as STOP, and does not keep it.
         </p>
         <p>
           Your check-ins are not sent to any AI model, and the coach cannot see them. They are
@@ -232,10 +236,12 @@ export function Privacy() {
           delete them: each entry from its own page, a habit and its days from the Habits page, or
           all together with your account. Sign-in sessions end after 30 days, or after 7 days
           without use, and are then deleted. When you delete your account, everything in it is
-          removed from our database straight away and your login is removed from Auth0. Copies of
-          recent messages held by Anthropic are deleted on its own schedule, described above. We
-          keep a record that a deletion happened, with no personal details in it. Copies in database
-          backups disappear as those backups expire.
+          removed from our database straight away and your login is removed from Auth0. There is one
+          exception, set out below: the record of codes texted to a mobile number, which stays for
+          up to about a day with nothing in it that names your account. Copies of recent messages
+          held by Anthropic are deleted on its own schedule, described above. We keep a record that
+          a deletion happened, with no personal details in it. Copies in database backups disappear
+          as those backups expire.
         </p>
         <p>
           Your reminder times and settings, and the record of when you agreed to email reminders and
@@ -253,13 +259,20 @@ export function Privacy() {
           code is used, after five wrong tries, or with the number. The record of each code sent is
           deleted about a day after the code was sent, by a job that runs every hour. Because that
           record outlasts the number, the scrambled form of a number you have removed can stay for
-          up to about a day after the last code was sent to it. Your number, when you confirmed it
-          and when each code was sent are in the download of your information; the scrambled forms
-          are left out, because they are of use only to us. Deleting your account removes all of
-          this from our database straight away. Removing your number, or deleting your account, does
-          not remove anything from Telnyx's records or your mobile carrier's. Those are theirs to
-          keep or delete under their own rules, as described above, and we do not at present ask
-          them to delete anything.
+          up to about a day after the last code was sent to it. Your number, when you confirmed it,
+          when a code waiting to be entered stops working and how many wrong tries it has had, and
+          when each code was sent are in the download of your information; the scrambled forms are
+          left out, because they are of use only to us. Deleting your account removes your number
+          and the scrambled form of any code from our database straight away. The record of each
+          code sent is the one thing that is not removed at once. For up to about a day after the
+          code was sent, we go on keeping the time it was sent and the scrambled form of the number
+          it went to, with nothing that ties them to your account. We can still match the scrambled
+          form to a number someone gives us, which is how the limit works. We keep them so that
+          deleting an account and opening a new one cannot be used to pester a phone with codes: the
+          limit on how many codes one number can be sent has to outlast the account that asked for
+          them. Removing your number, or deleting your account, does not remove anything from
+          Telnyx's records or your mobile carrier's. Those are theirs to keep or delete under their
+          own rules, as described above, and we do not at present ask them to delete anything.
         </p>
       </Section>
 

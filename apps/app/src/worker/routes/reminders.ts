@@ -49,7 +49,9 @@ const settingsToSave = z.object({
   email: route,
   // A page loaded before text messages existed sends nothing here, and its saves must
   // go on working: text messages are then left as they are.
-  sms: route.optional(),
+  // `number` is the mobile number the wording named when the person agreed, exactly as
+  // this server gave it. It is looked at only when texts are being switched on.
+  sms: route.extend({ number: z.string().max(40).optional() }).optional(),
 });
 
 const stopLink = z.object({ t: z.string().regex(STOP_TOKEN) });
@@ -159,8 +161,8 @@ export function reminderRoutes({ requireUser, fetch: network }: ReminderDeps) {
               sms.state === "ready" ? WHY_NO_TEXTS.not_set_up : WHY_NO_TEXTS[sms.state],
             );
           }
-          // One code for both routes. The words say which, and the page knows which
-          // it was asking to switch on.
+          // Each route has a code of its own, so that the page knows which wording is
+          // meant without reading the words.
           if (saved === "agreement_needed") {
             return errorResponse(
               c,
@@ -173,8 +175,16 @@ export function reminderRoutes({ requireUser, fetch: network }: ReminderDeps) {
             return errorResponse(
               c,
               409,
-              "agreement_needed",
+              "sms_agreement_needed",
               "Read how text message reminders work and agree before switching them on.",
+            );
+          }
+          if (saved === "sms_number_changed") {
+            return errorResponse(
+              c,
+              409,
+              "sms_number_changed",
+              "Your mobile number has changed. Read how text message reminders work again and agree.",
             );
           }
           return c.json({ settings: saved, email, sms });
@@ -235,14 +245,26 @@ export function reminderRoutes({ requireUser, fetch: network }: ReminderDeps) {
               requestId: c.var.requestId,
               reason: sent.code,
             });
-            return errorResponse(
-              c,
-              502,
-              "sms_failed",
-              sent.code === "stopped_by_reply"
-                ? `That phone has replied STOP, so our texts to it are blocked. Text START to ${setUp.from} from that phone, then try again.`
-                : "The text with your code could not be sent. Check the number and try again.",
-            );
+            // A fault on our side or Telnyx's: the number may be perfectly good, and
+            // the words say so. Not "try again" at once, because each try is counted.
+            if (!sent.gone) {
+              return errorResponse(
+                c,
+                502,
+                "sms_failed",
+                // A refusal the app does not know the meaning of may be about the number
+                // or about us, so those words vouch for neither.
+                sent.code === "refused"
+                  ? "We could not send the text. Check the number, or try again later."
+                  : "We could not send the text just now. The problem is on our side, not with your number. Please try again later.",
+              );
+            }
+            // What is left is a refusal because of the phone itself: it has replied
+            // STOP to our texts, or it cannot be texted. Whoever is asking has not
+            // shown that the phone is theirs, so they must not learn that about it.
+            // The answer below is therefore the one a text that went gets, in every
+            // part. The code step on the page always says what to do when no text
+            // arrives, which is what someone in either case needs to be told.
           }
           return c.json(await everything(c));
         },

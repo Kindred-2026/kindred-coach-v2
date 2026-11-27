@@ -33,9 +33,12 @@ const DAY = 24 * 60 * MINUTE;
 /** How many due reminders are taken in one step, and how many steps one run may take. */
 const PLAN_BATCH = 100;
 const PLAN_BATCHES = 20;
-/** The most messages one run sends. The next run, minutes later, carries on. */
+/** The most messages one run sends by each route. The next run, minutes later, carries on. */
 const SENDS_PER_RUN = 500;
-/** A run stops taking new work after this long, so it has ended before the next begins. */
+/**
+ * A run stops taking new work after this long, so it has ended before the next begins.
+ * Each route may spend its own share of it sending, and no more (see `sendDueReminders`).
+ */
 const RUN_BUDGET = 4 * MINUTE;
 /** How long one message may take. A sender that never answers must not hold up the rest. */
 const SEND_TIMEOUT = 20 * 1000;
@@ -51,6 +54,8 @@ export interface ReminderRun {
   sms: SmsSender | null;
   /** How long one message may take, in milliseconds. Tests shorten it. */
   sendTimeout?: number;
+  /** How long the run may go on taking new work, in milliseconds. Tests shorten it. */
+  budget?: number;
 }
 
 /**
@@ -74,6 +79,7 @@ export async function sendDueReminders(
 ): Promise<Record<string, number>> {
   const started = Date.now();
   const now = run.now ?? new Date();
+  const budget = run.budget ?? RUN_BUDGET;
   const counts = { planned: 0, sent: 0, skipped: 0, failed: 0, missed: 0, put_back: 0 };
 
   // If planning fails, what is already waiting is still delivered, and the run is
@@ -111,8 +117,8 @@ export async function sendDueReminders(
   counts.failed = cutOff.length;
 
   // The oldest of what is waiting, taken route by route: were they taken together, a
-  // long queue for a route whose sender is refusing everything would fill the run, and
-  // the other route's reminders would wait behind it until they were too late.
+  // long queue for a route whose sender is in trouble would fill the run, and the other
+  // route's reminders would wait behind it until they were too late.
   const waiting: { id: string; channel: string; dueAt: Date }[] = [];
   for (const channel of REMINDER_CHANNELS) {
     const queued = await db
@@ -137,13 +143,27 @@ export async function sendDueReminders(
 
   // One at a time: the run has a single database connection, which takes one query at
   // a time. At a few hundred people that is seconds of work.
+  //
+  // Each route with something waiting has its own share of the run: an equal part of
+  // the time and of the sends. A sender that has stopped answering costs the whole of
+  // `SEND_TIMEOUT` for every message, and a put-back text is the oldest thing waiting
+  // on the next run too. Without a share of its own, one route in that state would
+  // use up run after run, and the other route's reminders would never be reached.
+  // A route with nothing waiting takes no share, so the other has the whole run.
   const halted = new Set<string>();
-  let taken = 0;
+  const routes = Math.max(1, new Set(waiting.map((delivery) => delivery.channel)).size);
+  const share = { time: budget / routes, sends: Math.floor(SENDS_PER_RUN / routes) };
+  const used = new Map<string, { time: number; sends: number }>();
   for (const { id, channel } of waiting) {
-    if (taken >= SENDS_PER_RUN || Date.now() - started > RUN_BUDGET) break;
+    if (Date.now() - started > budget) break;
     if (halted.has(channel)) continue;
-    taken += 1;
+    const mine = used.get(channel) ?? { time: 0, sends: 0 };
+    used.set(channel, mine);
+    if (mine.sends >= share.sends || mine.time >= share.time) continue;
+    mine.sends += 1;
+    const before = Date.now();
     const { outcome, halt } = await deliver(db, env, run, id, now);
+    mine.time += Date.now() - before;
     if (outcome) counts[outcome] += 1;
     // The sender is refusing everything. What is left for it waits for the next run,
     // and is given up on if that goes on past the time a reminder is still useful.
@@ -255,7 +275,16 @@ export async function deliver(
   ) => {
     await db
       .update(reminderDeliveries)
-      .set({ status, reason: reason ?? null, updatedAt: now })
+      .set({
+        status,
+        reason: reason ?? null,
+        // Put back after a refusal of everything: that was a plain "no" to every
+        // message, not a try of this one, so the try counted above is given back.
+        ...(status === "queued" && halt
+          ? { attempts: sql`${reminderDeliveries.attempts} - 1` }
+          : {}),
+        updatedAt: now,
+      })
       .where(mine);
     if (status === "failed") log.warn("reminders.failed", { deliveryId: id, reason });
     const outcome: Outcome = status === "queued" ? "put_back" : status;
@@ -370,7 +399,8 @@ export async function deliver(
     return finish("failed", byText ? result.code : "undeliverable");
   }
   // A refusal of everything is not this reminder's failure: it waits, without using
-  // up its tries, until the sender takes messages again or the reminder is too late.
+  // up its tries (`finish` gives this one back), until the sender takes messages again
+  // or the reminder is too late.
   if (result.again && (result.halt || delivery.attempts < MAX_REMINDER_ATTEMPTS)) {
     return finish("queued", result.code, result.halt);
   }

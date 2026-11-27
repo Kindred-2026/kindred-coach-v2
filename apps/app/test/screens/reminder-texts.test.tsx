@@ -76,7 +76,13 @@ const CONFIRMED = loaded(texts("ready", NUMBER));
 /** A confirmed number, with texts on. */
 const TEXTS_ON = loaded(texts("ready", NUMBER), { sms: { on: true, stopped: null } });
 
-type Refusal = { status: number; code: string; message: string } | "unreachable";
+type Refusal =
+  /** `stored`: the server did what was asked before it failed to answer properly. */
+  | { status: number; code: string; message: string; stored?: true }
+  /** The request never arrived. */
+  | "unreachable"
+  /** It arrived and was acted on, and only the answer never came back. */
+  | "lost";
 
 /** What the real server says, word for word (`src/worker/routes/reminders.ts`). */
 const SAYS = {
@@ -99,12 +105,8 @@ const SAYS = {
   notSent: {
     status: 502,
     code: "sms_failed",
-    message: "The text with your code could not be sent. Check the number and try again.",
-  },
-  blocked: {
-    status: 502,
-    code: "sms_failed",
-    message: `That phone has replied STOP, so our texts to it are blocked. Text START to ${FROM} from that phone, then try again.`,
+    message:
+      "We could not send the text just now. The problem is on our side, not with your number. Please try again later.",
   },
   noCode: { status: 400, code: "invalid_request", message: "Enter the code from the text." },
   notSixDigits: {
@@ -134,8 +136,14 @@ const SAYS = {
   },
   agreeToTexts: {
     status: 409,
-    code: "agreement_needed",
+    code: "sms_agreement_needed",
     message: "Read how text message reminders work and agree before switching them on.",
+  },
+  numberChanged: {
+    status: 409,
+    code: "sms_number_changed",
+    message:
+      "Your mobile number has changed. Read how text message reminders work again and agree.",
   },
   addANumber: {
     status: 409,
@@ -155,6 +163,13 @@ const SAYS = {
   },
   signedOut: { status: 401, code: "unauthenticated", message: "Sign in to continue." },
   broken: { status: 500, code: "internal_error", message: "Something went wrong on our side." },
+  /** The same, from a request that failed only after it had done what was asked. */
+  brokenAfterwards: {
+    status: 500,
+    code: "internal_error",
+    message: "Something went wrong on our side.",
+    stored: true,
+  },
 } satisfies Record<string, Refusal>;
 
 const SAVE = "PUT /api/reminders";
@@ -222,10 +237,11 @@ beforeEach(() => {
 
     // As the real server does: store what was sent, and answer with what is now stored.
     const { settings, sms } = server.reminders;
+    const acted = refusal === undefined || refusal === "lost" || refusal.stored === true;
     if (kind === GIVE) {
       // The number is stored, waiting for its code, before the text is handed over. So
       // it is stored even when the text then cannot be sent (502).
-      if (refusal === undefined || refusal.status === 502) {
+      if (acted || refusal.status === 502) {
         const number = toE164((body as { number: string }).number);
         if (number === null) throw new Error("The real server would refuse that number.");
         server.reminders = {
@@ -237,7 +253,7 @@ beforeEach(() => {
           sms: { ...sms, number, confirmed: false, state: "unconfirmed" },
         };
       }
-    } else if (refusal !== undefined) {
+    } else if (!acted) {
       // Refused, and nothing stored.
     } else if (kind === CONFIRM) {
       server.reminders = {
@@ -261,7 +277,7 @@ beforeEach(() => {
         morning: ReminderSettings["morning"];
         evening: ReminderSettings["evening"];
         email: { on: boolean };
-        sms: { on: boolean };
+        sms: { on: boolean; agreedTo?: string; number?: string };
       };
       server.reminders = {
         ...server.reminders,
@@ -277,6 +293,7 @@ beforeEach(() => {
     } else {
       throw new Error(`The stand-in server does not know ${kind}.`);
     }
+    if (refusal === "lost") throw new TypeError("Failed to fetch");
     if (refusal !== undefined) {
       return json({ error: { code: refusal.code, message: refusal.message } }, refusal.status);
     }
@@ -328,6 +345,9 @@ const CODE_LABEL = "Code from the text";
 const HINT =
   "A Canadian or US mobile number. We will text a code to it, to check that the phone is yours. Message and data rates may apply.";
 const UNREACHABLE = "We couldn't reach Kindred Coach. Check your connection and try again.";
+/** What the code step says, always, about a text that does not arrive. */
+const noText = (shown: string = SHOWN) =>
+  `If no text arrives, check that ${shown} is a mobile number and is right. If it is not, use a different number. If that phone has ever replied STOP to our texts, text START to ${FROM_SHOWN} from it, then ask for a new code.`;
 
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -510,6 +530,16 @@ describe("giving a number", () => {
     // The code step, with the number shown back.
     expect(field(CODE_LABEL).value).toBe("");
     expect(screen.queryByLabelText(NUMBER_LABEL)).toBeNull();
+    // The server answers this way too when that phone has replied STOP to our texts,
+    // or cannot be texted at all: it does not say which to someone who has not shown
+    // the phone is theirs. So what to do when no text comes is in plain view, always,
+    // and not kept for a failure. The number our texts come from is written as the
+    // rest of the page writes it.
+    const help = byText().getByText(noText());
+    expect(help.closest('[role="alert"]')).toBeNull();
+    expect(byText().queryByText(new RegExp(`\\${FROM}`))).toBeNull();
+    expect(button("Use a different number")).toBeTruthy();
+    expect(button("Send a new code")).toBeTruthy();
     // Still nothing to switch on.
     expect(byText().queryAllByRole("checkbox")).toEqual([]);
     // The server's answer was used as it came: nothing was read a second time.
@@ -565,38 +595,36 @@ describe("giving a number", () => {
     expect(sent.map((request) => request.body)).toEqual([{ number: "12345" }, { number: TYPED }]);
   });
 
-  it.each([
-    ["could not be sent", SAYS.notSent],
-    ["is blocked because the phone replied STOP", SAYS.blocked],
-  ])(
-    "shows the code step when the text %s, with what the server said and a way to try again",
-    async (_, said) => {
-      await open(NO_NUMBER);
-      setTime(MORNING, "05:55");
-      type(NUMBER_LABEL, TYPED);
-      server.refuse[GIVE] = said;
-      press("Text me a code");
+  it("shows the code step when the text could not be sent, with what the server said and a way to try again", async () => {
+    const said = SAYS.notSent;
+    await open(NO_NUMBER);
+    setTime(MORNING, "05:55");
+    type(NUMBER_LABEL, TYPED);
+    server.refuse[GIVE] = said;
+    press("Text me a code");
 
-      // The number is stored all the same, so the page reads where things stand.
-      const problem = await alertSaying(said.message);
-      expect(read).toEqual(["/api/reminders", "/api/reminders"]);
-      expect(standing(`${SHOWN} has not been confirmed yet.`)).not.toBeNull();
-      expect(screen.queryByText(/We texted a code/)).toBeNull();
-      expect(field(CODE_LABEL)).toBeTruthy();
-      expect(screen.queryByLabelText(NUMBER_LABEL)).toBeNull();
-      await focusOnProblem(problem);
-      // What was being chosen elsewhere on the page is still there.
-      expect(field(`${MORNING} time`).value).toBe("05:55");
+    // The number is stored all the same, so the page reads where things stand.
+    const problem = await alertSaying(said.message);
+    // The fault was ours. The words do not send the person off to check their number.
+    expect(said.message).toContain("on our side, not with your number");
+    expect(said.message).not.toMatch(/check/i);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    expect(standing(`${SHOWN} has not been confirmed yet.`)).not.toBeNull();
+    expect(screen.queryByText(/We texted a code/)).toBeNull();
+    expect(field(CODE_LABEL)).toBeTruthy();
+    expect(screen.queryByLabelText(NUMBER_LABEL)).toBeNull();
+    await focusOnProblem(problem);
+    // What to do when no text arrives is said here as well, as it always is.
+    expect(byText().getByText(noText())).toBeTruthy();
+    // What was being chosen elsewhere on the page is still there.
+    expect(field(`${MORNING} time`).value).toBe("05:55");
 
-      server.refuse[GIVE] = undefined;
-      press("Send a new code");
-      await screen.findByText(
-        `We texted a new code to ${SHOWN}. Any earlier code no longer works.`,
-      );
-      expect(screen.queryByText(said.message)).toBeNull();
-      expect(sent.map((request) => request.body)).toEqual([{ number: TYPED }, { number: NUMBER }]);
-    },
-  );
+    server.refuse[GIVE] = undefined;
+    press("Send a new code");
+    await screen.findByText(`We texted a new code to ${SHOWN}. Any earlier code no longer works.`);
+    expect(screen.queryByText(said.message)).toBeNull();
+    expect(sent.map((request) => request.body)).toEqual([{ number: TYPED }, { number: NUMBER }]);
+  });
 
   it("moves to the message only once the page shows where things stand, however long the reading takes", async () => {
     await open(NO_NUMBER);
@@ -632,32 +660,53 @@ describe("giving a number", () => {
     expect(button("Text me a code").disabled).toBe(false);
   });
 
-  it("says when too many codes have been sent, and does not offer the same again", async () => {
+  it("says when too many codes have been sent, at the field, and leaves the button to be pressed again", async () => {
     await open(NO_NUMBER);
     type(NUMBER_LABEL, TYPED);
     server.refuse[GIVE] = SAYS.tooMany;
     press("Text me a code");
 
-    const said = await alertSaying(SAYS.tooMany.message);
-    await waitFor(() => expect(document.activeElement).toBe(said));
-    const again = button("Text me a code");
-    expect(again.disabled).toBe(true);
-    expect(field(NUMBER_LABEL).getAttribute("aria-describedby")?.split(" ")).toContain(said.id);
-    // Pressing Enter in the field gets nowhere either, however the number is spelled.
-    pressEnterIn(field(NUMBER_LABEL));
-    fireEvent.submit(field(NUMBER_LABEL).form as HTMLFormElement);
-    type(NUMBER_LABEL, "+1 780 555 0123");
-    expect(button("Text me a code").disabled).toBe(true);
-    fireEvent.submit(field(NUMBER_LABEL).form as HTMLFormElement);
-    expect(sent).toHaveLength(1);
+    const problem = await alertSaying(SAYS.tooMany.message);
+    await focusOnProblem(problem);
+    expect(field(NUMBER_LABEL).getAttribute("aria-describedby")?.split(" ")).toContain(
+      problem.closest("[id]")?.id,
+    );
+    expect(field(NUMBER_LABEL).value).toBe(TYPED);
+    // The number itself may be perfectly good, so the field is not marked as wrong.
+    expect(field(NUMBER_LABEL).getAttribute("aria-invalid")).toBe("false");
     // Nothing changed on the server, so nothing is read again.
     expect(read).toEqual(["/api/reminders"]);
 
-    // Another number is another question.
+    // The page does not decide for the server how long "a while" is. Asked again too
+    // soon, the server says the same again; a refused request sends nothing.
+    expect(button("Text me a code").disabled).toBe(false);
+    press("Text me a code");
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await alertSaying(SAYS.tooMany.message);
+    expect(button("Text me a code").disabled).toBe(false);
+
+    // Later, with the page still open, the same press works.
+    server.refuse[GIVE] = undefined;
+    pressEnterIn(field(NUMBER_LABEL));
+    await screen.findByText(`We texted a code to ${SHOWN}.`);
+    expect(screen.queryByText(SAYS.tooMany.message)).toBeNull();
+    expect(sent.map((request) => request.body)).toEqual([
+      { number: TYPED },
+      { number: TYPED },
+      { number: TYPED },
+    ]);
+  });
+
+  it("takes the complaint about too many codes away when another number is typed", async () => {
+    await open(NO_NUMBER);
+    type(NUMBER_LABEL, TYPED);
+    server.refuse[GIVE] = SAYS.tooMany;
+    press("Text me a code");
+    await alertSaying(SAYS.tooMany.message);
+
     server.refuse[GIVE] = undefined;
     type(NUMBER_LABEL, "416 555 0199");
     expect(screen.queryByText(SAYS.tooMany.message)).toBeNull();
-    expect(button("Text me a code").disabled).toBe(false);
     press("Text me a code");
     await screen.findByText(`We texted a code to ${OTHER_SHOWN}.`);
     expect(sent).toHaveLength(2);
@@ -703,6 +752,69 @@ describe("giving a number", () => {
     press("Text me a code");
     await screen.findByText(`We texted a code to ${SHOWN}.`);
     expect(screen.queryByText(UNREACHABLE)).toBeNull();
+  });
+
+  it("shows where things stand when the number was stored and the answer never came", async () => {
+    // Texts are on for one number. A new one is given, and the connection drops while
+    // the server is waiting on the text: the server has stored the new number, not
+    // confirmed, and switched texts off.
+    await open(TEXTS_ON);
+    setTime(MORNING, "05:35");
+    press("Change number");
+    type(NEW_NUMBER_LABEL, "416-555-0199");
+    server.refuse[GIVE] = "lost";
+    press("Text me a code");
+
+    const problem = await alertSaying(UNREACHABLE);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    // Not the old number, shown as if texts were still going to it.
+    expect(standing(`${OTHER_SHOWN} has not been confirmed yet.`)).not.toBeNull();
+    expect(screen.queryByText(new RegExp(SHOWN))).toBeNull();
+    expect(byText().queryAllByRole("checkbox")).toEqual([]);
+    // The code may well arrive, and there is somewhere to type it.
+    expect(field(CODE_LABEL)).toBeTruthy();
+    expect(screen.queryByLabelText(NEW_NUMBER_LABEL)).toBeNull();
+    expect(screen.queryByText(/We texted/)).toBeNull();
+    await focusOnProblem(problem);
+    expect(field(`${MORNING} time`).value).toBe("05:35");
+
+    server.refuse[GIVE] = undefined;
+    type(CODE_LABEL, CODE);
+    press("Confirm");
+    await screen.findByText(/is confirmed/);
+    expect(screen.queryByText(UNREACHABLE)).toBeNull();
+  });
+
+  it("shows where things stand when the server failed after it had stored the number", async () => {
+    await open(CONFIRMED);
+    press("Change number");
+    type(NEW_NUMBER_LABEL, "416-555-0199");
+    server.refuse[GIVE] = SAYS.brokenAfterwards;
+    press("Text me a code");
+
+    const problem = await alertSaying(SAYS.brokenAfterwards.message);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    expect(standing(`${OTHER_SHOWN} has not been confirmed yet.`)).not.toBeNull();
+    expect(field(CODE_LABEL)).toBeTruthy();
+    await focusOnProblem(problem);
+  });
+
+  it("reads again after any step that got no answer, and stays as it was when nothing had changed", async () => {
+    await open(NO_NUMBER);
+    type(NUMBER_LABEL, TYPED);
+    server.refuse[GIVE] = "unreachable";
+    press("Text me a code");
+    await alertSaying(UNREACHABLE);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    expect(field(NUMBER_LABEL).value).toBe(TYPED);
+
+    // The same when the reading fails too: the page is left as it was, with the message.
+    server.reads = false;
+    press("Text me a code");
+    await waitFor(() => expect(read).toHaveLength(3));
+    await alertSaying(UNREACHABLE);
+    expect(field(NUMBER_LABEL).value).toBe(TYPED);
+    expect(button("Text me a code").disabled).toBe(false);
   });
 
   it("offers the way back in to someone who has been signed out, and shows any other answer as it came", async () => {
@@ -902,6 +1014,34 @@ describe("asking for a new code", () => {
     expect(field(CODE_LABEL).value).toBe("");
   });
 
+  it("stops saying a code was texted when asking for a new one got no answer", async () => {
+    await open(NO_NUMBER);
+    type(NUMBER_LABEL, TYPED);
+    press("Text me a code");
+    await screen.findByText(`We texted a code to ${SHOWN}.`);
+
+    // The server may have made a new code before the connection dropped, and then the
+    // one in the first text has stopped working. The page cannot tell.
+    server.refuse[GIVE] = "lost";
+    press("Send a new code");
+    await alertSaying(UNREACHABLE);
+    expect(screen.queryByText(/We texted/)).toBeNull();
+    expect(standing(`${SHOWN} has not been confirmed yet.`)).not.toBeNull();
+  });
+
+  it("stops saying a code was texted when the server failed while making a new one", async () => {
+    await open(NO_NUMBER);
+    type(NUMBER_LABEL, TYPED);
+    press("Text me a code");
+    await screen.findByText(`We texted a code to ${SHOWN}.`);
+
+    server.refuse[GIVE] = SAYS.brokenAfterwards;
+    press("Send a new code");
+    await alertSaying(SAYS.brokenAfterwards.message);
+    expect(screen.queryByText(/We texted/)).toBeNull();
+    expect(standing(`${SHOWN} has not been confirmed yet.`)).not.toBeNull();
+  });
+
   it("sends one request when the button is pressed twice in one go", async () => {
     await open(UNCONFIRMED);
     const letGo = holdRequests();
@@ -915,26 +1055,26 @@ describe("asking for a new code", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("says when too many codes have been sent, takes the button away, and still takes a code", async () => {
+  it("says when too many codes have been sent, keeps the button, and still takes a code", async () => {
     await open(UNCONFIRMED);
     server.refuse[GIVE] = SAYS.tooMany;
     press("Send a new code");
 
-    const said = await alertSaying(SAYS.tooMany.message);
-    await waitFor(() => expect(document.activeElement).toBe(said));
-    expect(screen.queryByRole("button", { name: "Send a new code" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sending…" })).toBeNull();
+    const problem = await alertSaying(SAYS.tooMany.message);
+    await focusOnProblem(problem);
     expect(read).toEqual(["/api/reminders"]);
+    // Still there to be pressed: the code in hand stops working after ten minutes, and
+    // without the button there would then be no way on short of loading the page again.
+    expect(button("Send a new code").disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Sending…" })).toBeNull();
+    expect(button("Use a different number").disabled).toBe(false);
 
-    // Still not offered after something else has gone wrong and been said.
+    // A code from an earlier text still works: being refused a new one changed nothing.
     type(CODE_LABEL, "111111");
     server.refuse[CONFIRM] = SAYS.wrongCode;
     press("Confirm");
     await screen.findByText(SAYS.wrongCode.message);
-    expect(screen.queryByRole("button", { name: "Send a new code" })).toBeNull();
-    expect(screen.getByText(SAYS.tooMany.message)).toBeTruthy();
-
-    // A code from an earlier text still works: being refused a new one changed nothing.
+    expect(button("Send a new code").disabled).toBe(false);
     server.refuse[CONFIRM] = undefined;
     type(CODE_LABEL, CODE);
     press("Confirm");
@@ -944,6 +1084,29 @@ describe("asking for a new code", () => {
       "/api/reminders/phone/confirm",
       "/api/reminders/phone/confirm",
     ]);
+  });
+
+  it("sends a new code when the button is pressed again after the wait, on the same page", async () => {
+    await open(UNCONFIRMED);
+    server.refuse[GIVE] = SAYS.tooMany;
+    press("Send a new code");
+    await alertSaying(SAYS.tooMany.message);
+    // Meanwhile the code in hand runs out.
+    type(CODE_LABEL, CODE);
+    server.refuse[CONFIRM] = SAYS.codeExpired;
+    press("Confirm");
+    await alertSaying(SAYS.codeExpired.message);
+    expect(screen.queryByText(SAYS.tooMany.message)).toBeNull();
+
+    // The hour is up. Nothing was loaded again, and the button is where it was.
+    server.refuse[GIVE] = undefined;
+    server.refuse[CONFIRM] = undefined;
+    press("Send a new code");
+    await screen.findByText(`We texted a new code to ${SHOWN}. Any earlier code no longer works.`);
+    expect(screen.queryByRole("alert")).toBeNull();
+    type(CODE_LABEL, CODE);
+    press("Confirm");
+    await screen.findByText(/is confirmed/);
   });
 
   it("says when the new text could not be sent, and can be asked again", async () => {
@@ -1152,6 +1315,31 @@ describe("removing a number", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("shows the number as gone when it was removed and the answer never came", async () => {
+    await open(TEXTS_ON);
+    press("Remove this number");
+    server.refuse[REMOVE] = "lost";
+    press("Remove");
+    const problem = await alertSaying(UNREACHABLE);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    await focusOnProblem(problem);
+    expect(screen.queryByText(new RegExp(SHOWN))).toBeNull();
+    expect(field(NUMBER_LABEL).value).toBe("");
+    expect(byText().queryAllByRole("checkbox")).toEqual([]);
+  });
+
+  it("shows the number as confirmed when its code was taken and the answer never came", async () => {
+    await open(UNCONFIRMED);
+    type(CODE_LABEL, CODE);
+    server.refuse[CONFIRM] = "lost";
+    press("Confirm");
+    await alertSaying(UNREACHABLE);
+    expect(read).toEqual(["/api/reminders", "/api/reminders"]);
+    expect(standing(`Your mobile number is ${SHOWN}.`)).not.toBeNull();
+    expect(screen.queryByLabelText(CODE_LABEL)).toBeNull();
+    expect(field(TEXT_ME).checked).toBe(false);
+  });
+
   it("says when it did not work, beside the question, and can be tried again", async () => {
     await open(CONFIRMED);
     press("Remove this number");
@@ -1212,7 +1400,7 @@ describe("switching text messages on", () => {
           morning: { on: true, at: "07:30" },
           evening: { on: false, at: "21:00" },
           email: { on: false },
-          sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION },
+          sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER },
         },
       },
     ]);
@@ -1246,7 +1434,7 @@ describe("switching text messages on", () => {
     await waitFor(() => expect(saves()).toHaveLength(4));
     expect(sent.map(textsIn)).toEqual([
       { on: false },
-      { on: true, agreedTo: SMS_AGREEMENT_VERSION },
+      { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER },
       { on: true },
       { on: false },
     ]);
@@ -1309,7 +1497,7 @@ describe("switching text messages on", () => {
     await screen.findByText("Saved.");
     expect(sent[0]?.body).toMatchObject({
       email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION },
-      sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION },
+      sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER },
     });
   });
 
@@ -1367,7 +1555,7 @@ describe("text messages that were switched off from outside the page", () => {
     fireEvent.click(field(AGREE));
     save();
     await waitFor(() => expect(saves()).toHaveLength(2));
-    expect(textsIn(sent[1])).toEqual({ on: true, agreedTo: SMS_AGREEMENT_VERSION });
+    expect(textsIn(sent[1])).toEqual({ on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER });
     await waitFor(() => expect(byText().queryByRole("note")).toBeNull());
   });
 
@@ -1434,7 +1622,7 @@ describe("a save the server refuses because of text messages", () => {
       morning: { on: true, at: "06:50" },
       evening: { on: false, at: "21:00" },
       email: { on: false },
-      sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION },
+      sms: { on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER },
     });
     expect(screen.queryByText(SAYS.agreeToTexts.message)).toBeNull();
     expect(screen.queryByText(/Nothing was saved/)).toBeNull();
@@ -1458,7 +1646,7 @@ describe("a save the server refuses because of text messages", () => {
     expect(field(AGREE).checked).toBe(false);
     expect(screen.queryByText(SAYS.agreeToTexts.message)).toBeNull();
     expect(screen.queryByText(/Nothing was saved\. The reason/)).toBeNull();
-    expect(textsIn(sent[0])).toEqual({ on: true, agreedTo: SMS_AGREEMENT_VERSION });
+    expect(textsIn(sent[0])).toEqual({ on: true, agreedTo: SMS_AGREEMENT_VERSION, number: NUMBER });
     // Reading the settings again would not bring new wording.
     expect(read).toEqual(["/api/reminders"]);
 
@@ -1471,7 +1659,103 @@ describe("a save the server refuses because of text messages", () => {
     expect(textsIn(sent[1])).toEqual({ on: false });
   });
 
-  it("goes by the server's words when both were asked to be on: texts stopped while email is being agreed to", async () => {
+  it("asks again, for the number that is confirmed now, when the number was changed somewhere else", async () => {
+    const OTHER = "+14165550199";
+    await open(CONFIRMED);
+    setTime(MORNING, "06:20");
+    fireEvent.click(field(TEXT_ME));
+    // The wording read and agreed to names this number.
+    expect(
+      byText().getByText(smsAgreement(SHOWN, FROM_SHOWN, POSTAL_ADDRESS)[0] as string),
+    ).toBeTruthy();
+    fireEvent.click(field(AGREE));
+
+    // On another device the number is replaced and the new one confirmed.
+    server.reminders = loaded(texts("ready", OTHER));
+    server.refuse[SAVE] = SAYS.numberChanged;
+    save();
+
+    // The server is told which number the wording named, and refuses.
+    const why = await byText().findByText(SAYS.numberChanged.message);
+    expect(why.closest('[role="alert"]')).not.toBeNull();
+    expect(textsIn(sent[0])).toEqual({
+      on: true,
+      agreedTo: SMS_AGREEMENT_VERSION,
+      number: NUMBER,
+    });
+    expect(
+      screen.getByText('Nothing was saved. The reason is under "By text message", above.'),
+    ).toBeTruthy();
+    // Not a matter of new wording: a reload is not what is needed.
+    expect(screen.queryByText(/The wording for/)).toBeNull();
+
+    // The page has read where things stand: the new number, its wording, and no tick.
+    const texting = await screen.findByLabelText(`Text me at ${OTHER_SHOWN}`);
+    expect((texting as HTMLInputElement).checked).toBe(true);
+    expect(
+      byText().getByText(smsAgreement(OTHER_SHOWN, FROM_SHOWN, POSTAL_ADDRESS)[0] as string),
+    ).toBeTruthy();
+    expect(screen.queryByText(new RegExp(SHOWN))).toBeNull();
+    expect(field(AGREE).checked).toBe(false);
+    expect(field(`${MORNING} time`).value).toBe("06:20");
+
+    // Saving without the tick is still refused in the page.
+    server.refuse[SAVE] = undefined;
+    save();
+    expect(screen.getByText(/^Tick the box to agree to get these texts/)).toBeTruthy();
+    expect(saves()).toHaveLength(1);
+
+    fireEvent.click(field(AGREE));
+    save();
+    await screen.findByText("Saved.");
+    expect(textsIn(sent[1])).toEqual({ on: true, agreedTo: SMS_AGREEMENT_VERSION, number: OTHER });
+    expect(screen.queryByText(SAYS.numberChanged.message)).toBeNull();
+  });
+
+  it("takes the tick back when the page learns, any other way, that the number is another one", async () => {
+    await open(CONFIRMED);
+    fireEvent.click(field(EMAIL_ME));
+    fireEvent.click(field(TEXT_ME));
+    fireEvent.click(field(AGREE));
+    // The number is replaced elsewhere. This save is refused about email, and the page
+    // reads everything again.
+    server.reminders = loaded(texts("ready", "+14165550199"));
+    server.refuse[SAVE] = SAYS.emailNotAvailable;
+    fireEvent.click(field(AGREE_TO_EMAIL));
+    save();
+    await under("By email").findByText(SAYS.emailNotAvailable.message);
+
+    // The tick was for wording that named the old number. It does not carry over.
+    await screen.findByLabelText(`Text me at ${OTHER_SHOWN}`);
+    expect(field(AGREE).checked).toBe(false);
+    expect(field(AGREE_TO_EMAIL).checked).toBe(true);
+  });
+
+  it("goes by the code of the refusal, never its words, to tell email from text messages", async () => {
+    await open(CONFIRMED);
+    fireEvent.click(field(EMAIL_ME));
+    fireEvent.click(field(AGREE_TO_EMAIL));
+    fireEvent.click(field(TEXT_ME));
+    fireEvent.click(field(AGREE));
+    // Words that would mislead a page that read them.
+    server.refuse[SAVE] = { ...SAYS.agreeToTexts, message: "Agree to the email wording first." };
+    save();
+    await screen.findByText(/The wording for text message reminders has changed/);
+    expect(field(AGREE).checked).toBe(false);
+    expect(field(AGREE_TO_EMAIL).checked).toBe(true);
+
+    fireEvent.click(field(AGREE));
+    server.refuse[SAVE] = {
+      ...SAYS.agreeToEmail,
+      message: "Agree to the text message wording first.",
+    };
+    save();
+    await screen.findByText(/The wording for email reminders has changed/);
+    expect(field(AGREE_TO_EMAIL).checked).toBe(false);
+    expect(field(AGREE).checked).toBe(true);
+  });
+
+  it("goes by the server's code when both were asked to be on: texts stopped while email is being agreed to", async () => {
     await open(TEXTS_ON);
     fireEvent.click(field(EMAIL_ME));
     fireEvent.click(field(AGREE_TO_EMAIL));
@@ -1491,7 +1775,7 @@ describe("a save the server refuses because of text messages", () => {
     expect(read).toEqual(["/api/reminders", "/api/reminders"]);
   });
 
-  it("goes by the server's words when both were asked to be on: the email wording has changed", async () => {
+  it("goes by the server's code when both were asked to be on: the email wording has changed", async () => {
     await open(CONFIRMED);
     fireEvent.click(field(EMAIL_ME));
     fireEvent.click(field(AGREE_TO_EMAIL));
@@ -1507,7 +1791,7 @@ describe("a save the server refuses because of text messages", () => {
     expect(screen.queryByText(SAYS.agreeToEmail.message)).toBeNull();
   });
 
-  it("goes by the server's words when both were asked to be on: the text message wording has changed", async () => {
+  it("goes by the server's code when both were asked to be on: the text message wording has changed", async () => {
     await open(CONFIRMED);
     fireEvent.click(field(EMAIL_ME));
     fireEvent.click(field(AGREE_TO_EMAIL));
@@ -1535,10 +1819,39 @@ describe("a save the server refuses because of text messages", () => {
     ).toBeTruthy();
   });
 
+  it("says it once when texts were taken out of service meanwhile, and says aloud that nothing was saved", async () => {
+    await open(CONFIRMED);
+    fireEvent.click(field(TEXT_ME));
+    fireEvent.click(field(AGREE));
+    setTime(MORNING, "06:40");
+    server.reminders = NOT_SET_UP;
+    server.refuse[SAVE] = SAYS.notAvailable;
+    save();
+
+    // The page itself now says that texts are not available, in the server's very
+    // words, where the number's standing is said. Not a second time in red beside it.
+    const pointer = await screen.findByText(
+      'Nothing was saved. The reason is under "By text message", above.',
+    );
+    await waitFor(() => expect(byText().queryAllByRole("checkbox")).toEqual([]));
+    expect(standing(SAYS.notAvailable.message)).not.toBeNull();
+    expect(screen.getAllByText(SAYS.notAvailable.message)).toHaveLength(1);
+    expect(byText().queryByRole("alert")).toBeNull();
+    // So the line by Save is the one said aloud this time.
+    expect(pointer.getAttribute("role")).toBe("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(field(`${MORNING} time`).value).toBe("06:40");
+
+    server.refuse[SAVE] = undefined;
+    save();
+    await screen.findByText("Saved.");
+    expect(textsIn(sent[1])).toEqual({ on: false });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each([
     ["the number was removed", SAYS.addANumber, NO_NUMBER],
     ["the number was replaced and is not confirmed", SAYS.confirmFirst, UNCONFIRMED],
-    ["texts were taken out of service", SAYS.notAvailable, NOT_SET_UP],
   ])(
     "says why under their heading, and shows where things stand, when %s meanwhile",
     async (_, said, now) => {
@@ -1550,13 +1863,13 @@ describe("a save the server refuses because of text messages", () => {
       server.refuse[SAVE] = said;
       save();
 
-      // Under the heading, aloud. (Where texts are no longer offered at all, the page
-      // says so in the same words, so they are on the page twice.)
-      const why = await byText().findAllByText(said.message);
-      expect(why.some((each) => each.closest('[role="alert"]') !== null)).toBe(true);
-      expect(
-        screen.getByText('Nothing was saved. The reason is under "By text message", above.'),
-      ).toBeTruthy();
+      // Under the heading, aloud, and once.
+      const why = await byText().findByText(said.message);
+      expect(why.closest('[role="alert"]')).not.toBeNull();
+      const pointer = screen.getByText(
+        'Nothing was saved. The reason is under "By text message", above.',
+      );
+      expect(pointer.closest('[role="alert"]')).toBeNull();
       expect(screen.queryByText(/The wording for/)).toBeNull();
       // The switch has gone, with the number it was for.
       await waitFor(() => expect(byText().queryAllByRole("checkbox")).toEqual([]));

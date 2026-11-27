@@ -431,14 +431,18 @@ export const phones = pgTable(
  * start the limits afresh: that could be used to text somebody else's phone without
  * end. So that a removed number is not kept here either, `number_key` is a keyed hash
  * of the number the code went to, never the number.
+ *
+ * For the same reason a row outlasts the account that asked. This is the one table
+ * whose rows are not deleted with the user: `user_id` is emptied instead, and what is
+ * left for the rest of its day is a time and that keyed hash, tied to nobody. Were the
+ * rows deleted, someone could have three codes sent to a phone, delete the account,
+ * make another and begin again.
  */
 export const phoneCodesSent = pgTable(
   "phone_codes_sent",
   {
     id: uuid().primaryKey().default(sql`uuidv7()`),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     numberKey: text("number_key").notNull(),
     sentAt: timestamptz("sent_at").notNull().defaultNow(),
   },
@@ -481,7 +485,9 @@ export const reminders = pgTable(
  * before anything is sent, so the same reminder is never sent twice, and each row is
  * kept for a while so a person can see what they were sent. The one exception: a row
  * still waiting is removed when the person changes that reminder's time or switches it
- * off, so nothing goes out for the old time.
+ * off, so nothing goes out for the old time. A text that has been tried is not
+ * removed even then, because it may already have gone: it is marked `skipped` with
+ * the reason `changed`, and so goes on holding its day.
  *
  * `status`: `queued` (waiting to be sent), `sending` (handed to the sender; if the app
  * stopped at that moment it is written off as failed 15 minutes later and never sent

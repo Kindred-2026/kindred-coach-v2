@@ -37,7 +37,7 @@
     "POSTAL_ADDRESS": "replace-me",
     // Reminder text messages, sent through Telnyx. Until both are real, and the secret
     // TELNYX_API_KEY is set, and POSTAL_ADDRESS above is real, text messages cannot be
-    // switched on.
+    // switched on. They cannot be switched on under `pnpm dev` at all (see below).
     // SMS_FROM: the verified toll-free number texts come from, as "+1" and ten digits.
     // TELNYX_PUBLIC_KEY: the public key shown in the Telnyx portal (base64). It proves
     // that a call to /api/telnyx/webhook came from Telnyx.
@@ -51,11 +51,18 @@
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
   // TELNYX_API_KEY is a secret too, set the same way, but it is left out of this list
   // on purpose: the app must deploy without it, with text messages simply unavailable.
+  // Being left out has a second effect, also wanted: `pnpm dev` reads from .dev.vars
+  // only the names listed here or under "vars", so it never reads TELNYX_API_KEY, and
+  // text messages cannot be switched on locally. A local copy would share the
+  // production sending number: it could text real phones, and a reply of STOP would
+  // reach production. Text messages are tried out in production (README, "6. Telnyx").
   "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET", "ANTHROPIC_API_KEY"] },
 
   // Every five minutes: reminders that have come due. Hourly: housekeeping (expired
-  // sessions, unfinished account deletions, old reminder records). The two strings
-  // are matched in src/worker/scheduled.ts; a test fails if they drift apart.
+  // sessions, unfinished account deletions, old reminder records, and day-old records
+  // of codes texted to phones, which the privacy page promises are kept about a day).
+  // The two strings are matched in src/worker/scheduled.ts; a test fails if they
+  // drift apart.
   "triggers": { "crons": ["*/5 * * * *", "17 * * * *"] },
 
   // The app's own log lines hold ids and codes only; see src/worker/log.ts. Cloudflare

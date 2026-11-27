@@ -1,4 +1,4 @@
-import { accountDeletions, createDb, users } from "@kindred/db";
+import { accountDeletions, createDb, phoneCodesSent, users } from "@kindred/db";
 import pg from "pg";
 import { inject } from "vitest";
 import { type ChatEvent, parseChatEvents } from "../src/shared/chat.ts";
@@ -140,6 +140,8 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     async reset() {
       await db.delete(users);
       await db.delete(accountDeletions);
+      // The one table of a person's that is not emptied with them (see the schema).
+      await db.delete(phoneCodesSent);
       auth0.network.down = false;
       auth0.management.authorised = true;
       auth0.deletedUsers.length = 0;
