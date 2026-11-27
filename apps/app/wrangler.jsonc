@@ -18,8 +18,9 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // Replace with the id printed when the Hyperdrive config is created (see README).
-      "id": "00000000000000000000000000000000",
+      // The Hyperdrive config "kindred-coach-v2": the PlanetScale database, reached with
+      // the app's own role (it can read and write rows, and nothing else). Not a secret.
+      "id": "488427ffe7e945d3accfd735dd07611e",
       // Used by `pnpm dev`. Matches compose.yaml; not a secret.
       "localConnectionString": "postgres://kindred:kindred@localhost:5432/kindred"
     }
