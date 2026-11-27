@@ -10,8 +10,9 @@ confirmation before anything else, a download of everything held about a person,
 account deletion), the coach (a conversation with an AI model, behind a safety check
 that shows crisis helplines when someone may be in danger), the daily check-ins (a
 morning check-in, an evening reflection, gratitude and habits, brought together on the
-Today page with streaks and recent patterns), and reminders: an email at a time the
-person chose, on days that check-in is not yet done. Billing comes next.
+Today page with streaks and recent patterns), and reminders: an email, a text message
+or both at a time the person chose, on days that check-in is not yet done. Billing
+comes next.
 
 ## How it is put together
 
@@ -23,7 +24,7 @@ person chose, on days that check-in is not yet done. Billing comes next.
 | Sign-in   | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth`      |
 | Coach     | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat`      |
 | Check-ins | Morning, evening, gratitude, habits; streaks and the last week or month    | `apps/app/src/worker/checkins`  |
-| Reminders | Emails at times a person chose, sent through Cloudflare Email Sending      | `apps/app/src/worker/reminders` |
+| Reminders | Emails (Cloudflare Email Sending) and texts (Telnyx) at times a person set | `apps/app/src/worker/reminders` |
 
 The web app and the server ship together as one deployment, on one address. The
 browser never holds a token: after sign-in it has a single encrypted cookie that
@@ -146,31 +147,40 @@ same clinical review.
 
 ## Reminders
 
-An email at a time the person chose, on days that check-in is not yet done: one for the
+A nudge at a time the person chose, on days that check-in is not yet done: one for the
 morning check-in, one for the evening reflection (`src/worker/routes/reminders.ts`,
-`src/worker/reminders`, shared rules and the words of the email in
-`src/shared/reminders.ts`). Everything is off until a person switches it on. Email is
-the only route today. Reminders by text message are planned and not built.
+`src/worker/reminders`, shared rules and the words of every message in
+`src/shared/reminders.ts`). A reminder can travel by two routes: email, through
+Cloudflare Email Sending, and text message, through Telnyx. A person can have either,
+both or neither, and everything is off until they switch it on. What is particular to
+text messages has its own part below.
 
-- **Three tables.** `reminder_settings` has one row per person: the time zone the times
-  are in, whether email is on, when they agreed to it and to which wording, why it was
-  switched off if they did not do that on the Reminders page, and the value inside their
-  unsubscribe link. `reminders` has one row per person and kind (morning, evening): the
-  clock time, whether it is on, and the exact moment it is next due, which is the only
-  column the job reads to find its work. `reminder_deliveries` has one row for every
-  reminder the app decided to send, and what became of it: sent, skipped, failed or
-  missed, with a short reason code. Its rows are deleted after 90 days by the hourly
-  housekeeping (`DELIVERY_RECORD_DAYS`).
-- **Switching email on is the moment consent is given.** It needs three things: the app
-  able to send, a confirmed address on the account, and the person having been shown the
-  current wording (`emailAgreement`). The time and the version of the wording are stored
-  as the record of their consent. Leaving it on, or switching it off, needs none of them.
+- **Five tables.** `reminder_settings` has one row per person: the time zone the times
+  are in and, for each route, whether it is on, when they agreed to it and to which
+  wording, and why it was switched off if they did not do that on the Reminders page
+  (`email_*` and `sms_*` columns). It also holds the value inside their unsubscribe
+  link. `reminders` has one row per person and kind (morning, evening): the clock time,
+  whether it is on, and the exact moment it is next due, which is the only column the
+  job reads to find its work. `reminder_deliveries` has one row for every reminder the
+  app decided to send, by which route (`channel`: `email` or `sms`), and what became of
+  it: sent, skipped, failed or missed, with a short reason code. Its rows are deleted
+  after 90 days by the hourly housekeeping (`DELIVERY_RECORD_DAYS`). `phones` has one
+  row per person who gave a mobile number: the number, when it was confirmed, and the
+  code waiting to be entered, kept only as a keyed hash. `phone_codes_sent` has one row
+  for every code texted, kept for a day to count the limits from. Both are described
+  under "Text messages" below.
+- **Switching a route on is the moment consent is given.** For email it needs three
+  things: the app able to send, a confirmed address on the account, and the person
+  having been shown the current wording (`emailAgreement`). The time and the version of
+  the wording are stored as the record of their consent. Leaving it on, or switching it
+  off, needs none of them. Text messages are the same, with their own wording and their
+  own record.
 - **A job runs every five minutes** (`sendDueReminders` in `src/worker/reminders/run.ts`,
   on the `*/5 * * * *` schedule in `wrangler.jsonc`). It works in three steps. Each is
   safe to repeat and safe to run twice at once, because Cloudflare may run a job late,
   twice, or not at all:
-  1. **Plan.** Each reminder whose time has come gets a delivery row, if the person has
-     email on, and its next time is moved to the next one still to come, in one
+  1. **Plan.** Each reminder whose time has come gets one delivery row for each route
+     the person has on, and its next time is moved to the next one still to come, in one
      transaction. After a long stoppage the days in between are not replayed. If this
      step fails, the reminders already waiting are still delivered in that run, and the
      run is then reported as failed.
@@ -179,20 +189,27 @@ the only route today. Reminders by text message are planned and not built.
   3. **Deliver.** Each row is marked as being sent, and only then handed to the sender.
 - **A reminder can be missed, but never sent twice.** The delivery row is written before
   anything is sent, and the table allows one row per person, kind, day and route, so a
-  second reminder for the same day cannot exist. Only one run can mark a row as being
-  sent. If the app stops at that moment, the row is written off as failed 15 minutes
-  later and is not tried again. The same goes for a send that ends without a clear
-  answer: it may or may not have gone, so it is not tried again.
-- **One send at a time.** A run has a single database connection, which takes one query
-  at a time. A run sends at most 500 messages and takes no new work after four minutes,
-  so that it has ended before the next one begins. The next run carries on.
+  second reminder for the same day by the same route cannot exist. Only one run can mark
+  a row as being sent. If the app stops at that moment, the row is written off as failed
+  15 minutes later and is not tried again. An email send that ends without a clear
+  answer may or may not have gone, so it is not tried again either. A text is different
+  in one way only, described below: Telnyx can be asked again without sending twice.
+- **One send at a time, read route by route.** A run has a single database
+  connection, which takes one query at a time. A run sends at most 500 messages and
+  takes no new work after four minutes, so that it has ended before the next one begins.
+  The next run carries on. The waiting deliveries are read route by route, the oldest
+  500 of each, and then worked through oldest first. Read together, a long queue for a
+  route whose sender is refusing everything would fill the run and keep the other
+  route's reminders waiting until they were too late. When a sender refuses everything
+  ("stop the run" below), only that route stops for the run. The other carries on.
 - **Nothing is sent that is no longer wanted.** Just before each send the job reads the
   person's rows again. Nothing is sent if that day's check-in is already done, if they
-  switched that reminder off, if they switched email off, if they have no confirmed
-  address, or if they have withdrawn their agreement to the terms. The row is marked
-  skipped, with the reason. Saving a new time for a reminder, switching it off, or moving
-  the reminders to another time zone also removes any delivery of it that is still
-  waiting to be sent, so nothing goes out for the old time.
+  switched that reminder off, if they switched that route off, if they have no confirmed
+  address (for an email) or no confirmed number (for a text), or if they have withdrawn
+  their agreement to the terms. The row is marked skipped, with the reason. Saving a new
+  time for a reminder, switching it off, or moving the reminders to another time zone
+  also removes any delivery of it that is still waiting to be sent, by either route, so
+  nothing goes out for the old time.
 - **Saving the settings does not lose a reminder that has just come due.** A save works
   out a reminder's next due moment again only when that reminder's time, its on/off
   switch or the time zone changed. Otherwise the moment already stored is kept, so one
@@ -248,6 +265,145 @@ the only route today. Reminders by text message are planned and not built.
   Only the code is read. The message beside it can name the address, so it is never
   read or logged.
 
+### Text messages
+
+The second route (`src/worker/reminders/phone.ts` for the number and its code,
+`src/worker/reminders/sms.ts` for sending and for checking a webhook,
+`src/worker/routes/telnyx.ts` for the webhook, `src/shared/phone.ts` for the form of a
+number). Texts go through Telnyx by plain HTTPS, from one toll-free number.
+
+- **A number counts for nothing until its code comes back.** A number typed wrongly, or
+  on purpose, is somebody else's phone. `PUT /api/reminders/phone` takes a number as
+  people type it and keeps it in one form, `+1` and ten digits. Only Canadian and US
+  numbers are taken; the other countries that share `+1` (the Caribbean, Bermuda) are
+  refused. The number is stored unconfirmed and a 6-digit code is texted to it.
+  `POST /api/reminders/phone/confirm` takes the code, and only then is the number
+  confirmed. `DELETE /api/reminders/phone` removes the number. Giving a number, even the
+  same one again, un-confirms it, switches text messages off and removes any text still
+  waiting to go; so does removing it. One number per person. Two accounts may have the
+  same number.
+- **The code is never stored.** It is drawn so that each of the million is as likely as
+  any other. What is stored in `phones` is a keyed hash of it (HMAC, with a key made
+  from `SESSION_SECRET`), tied to the account and the number, with the time it stops
+  working and a count of wrong tries. Without the key, someone who read the database
+  could find a 6-digit code by trying all million. A code works for 10 minutes
+  (`PHONE_CODE_MINUTES`). The fifth wrong try destroys it (`PHONE_CODE_TRIES`). Asking
+  again sends a new code and the old one stops working. The hash of a code that simply
+  ran out of time stays in the row, useless, until the next code, the number's removal
+  or the account's deletion.
+- **Somebody else's phone must not be pestered.** At most 3 codes an hour and 6 a day
+  for one person, and at most 3 a day to any one number whichever accounts ask
+  (`PHONE_CODES_PER_HOUR`, `PHONE_CODES_PER_DAY`, `PHONE_CODES_PER_NUMBER_PER_DAY`).
+  Each send is written to `phone_codes_sent` before the text is handed over, so one that
+  then fails still counts. Each row holds the account, the time, and a keyed hash of the
+  number, never the number. The table is kept apart from `phones` so that removing a
+  number, or giving another, does not start the counts again. The hourly housekeeping
+  deletes each row once it is a day old (`scheduled.phone_code_records_forgotten`), so
+  the keyed hash of a number can outlast the number's removal by up to about a day.
+  Deleting an account deletes its rows at once, which also means someone who deletes
+  their account and makes a new one starts the per-number count again. That gap is
+  known and accepted for now.
+- **Switching texts on is the moment consent is given.** It needs three things: text
+  messages set up (see below), a confirmed number, and the person having been shown the
+  current wording (`smsAgreement`, `SMS_AGREEMENT_VERSION`). The time and the version
+  are stored in `reminder_settings` (`sms_agreed_at`, `sms_agreed_to`). Leaving texts
+  on, or switching them off, needs none of them. A save that says nothing about text
+  messages, from a page loaded before they existed, leaves them as they are.
+- **A text says only that a check-in is ready** (`reminderText`): who it is from, that
+  the check-in is ready, a link to it, and "Reply STOP to stop." It must fit one text
+  message: 160 characters from the small set every phone has (GSM-7), so no curly
+  quotes and no dash other than "-". Every text is sent with `encoding: "gsm7"`, which
+  makes Telnyx refuse a text with any other character instead of quietly sending it as
+  several costlier ones. That setting does not catch a text that is merely too long:
+  the words leave 83 characters for `APP_BASE_URL`, and a test checks the length with an
+  address of 40. The text that carries a code (`phoneCodeText`) says who it is from, the
+  code, and how long it works.
+- **"Set up" means four values, all present and well formed** (`smsSetUp` in
+  `src/worker/reminders/store.ts`): the secret `TELNYX_API_KEY`; `SMS_FROM`, which must
+  be `+1` and ten digits with nothing else in it; `TELNYX_PUBLIC_KEY`, which must be 32
+  bytes written in base64; and `POSTAL_ADDRESS`, which is shown where consent is asked.
+  `replace-me` counts as missing. Until then the Reminders page is told `not_set_up`,
+  giving a number or switching texts on answers `sms_unavailable`, the webhook answers
+  404, and the job sends no texts. The public key is part of it because without it a
+  reply of STOP could not be acted on.
+- **A text is never sent twice either, and here a second try is safe.** Every request
+  to Telnyx carries an `Idempotency-Key` header, and for a reminder the key is the
+  delivery row's id: the same on every try, and never another's. Telnyx sends one text
+  per key, and answers a repeat with the answer the first request got. So a request
+  that ended without a clear answer (a fault at Telnyx, a broken connection, no answer
+  within 20 seconds) goes back to waiting and is tried again with the same key, up to
+  three tries in all and never past the hour. Without the key that would break the rule,
+  which is why email does not do it. The text that carries a code has a random key, a
+  10-second limit and one try: the person is waiting, and can ask again.
+- **Telnyx's errors are sorted by their code** (`src/worker/reminders/sms.ts`), into the
+  same four kinds as email's. Telnyx's documentation no longer gives the HTTP status
+  for most codes, so the code decides, and the status only when the code is missing or
+  not one the app knows.
+  - **Not now**: the delivery goes back to waiting, up to three tries. A rate limit or
+    a full queue (`10011`, `40318`, status 429), an earlier request with the same key
+    still in hand (`10036`), and no clear answer (a status of 500 or above with no code
+    the app knows, or 503 with `10016`).
+  - **No**: failed, not tried again. Any other code or status. It logs
+    `reminders.sms_refused`, so that a code the app should learn is seen.
+  - **This number cannot be texted**: text messages are switched off for that person,
+    and the Reminders page says why. Either the phone replied STOP (`40300`, recorded
+    as `reply`), or the number is badly formed, not in service or a landline (`40310`,
+    `10016`, `10002`, `40001`, `40012`, recorded as `undeliverable`).
+  - **Stop the run**, for this route only: the number we send from is not verified or
+    not ready, or our key is refused (`40329`, `40330`, `10009`, `10010`, status 401),
+    and the reminder in hand is marked failed; or the Telnyx account is out of money or
+    paused (`20100`, `20012`, `40333`), and the reminder in hand goes back to waiting.
+    Both log `reminders.sms_refused`. If the values above stop being set while texts
+    are waiting, the reminder in hand is marked failed (`not_set_up`) and the route
+    stops for the run.
+
+  Only the code is read. The `detail` beside it names the phone number, so it is never
+  read or logged.
+- **STOP arrives through a signed webhook.** When a phone replies to one of our texts,
+  Telnyx calls `POST /api/telnyx/webhook`. The call needs no sign-in and is let past the
+  check that writes come from our own pages, so it proves itself by its signature
+  instead. Telnyx signs the time of the call and the body, exactly as sent, with a key
+  only it holds (Ed25519; headers `telnyx-signature-ed25519` and `telnyx-timestamp`).
+  The app checks the signature against `TELNYX_PUBLIC_KEY` before it parses anything,
+  and turns away a call with a missing or malformed header, a wrong signature, or a
+  time more than five minutes from its own (401 `bad_signature`). A body over 64 KB is
+  refused.
+- **What STOP does.** For a `message.received` event that Telnyx marked as STOP, or
+  whose text is one of Telnyx's stop words (`STOP_WORDS`, checked in case the mark is
+  ever missing), text messages are switched off for every account that has the number
+  the reply came from, confirmed or not, with the reason `reply`, and any text still
+  waiting to go to them is removed. Every account, because the block described next
+  applies to the phone, whichever account a text is for. Every other event is
+  acknowledged and ignored, and a correctly signed call is always answered 200, even
+  one that matches nobody: Telnyx sends again anything not acknowledged. The words of a
+  reply are compared with the stop words and then dropped. Nobody reads replies, and
+  the word patterns are not run on them.
+- **STOP is honoured even if the webhook never arrives.** Telnyx blocks our texts to a
+  phone that replied STOP by itself, and on a toll-free number the phone's carrier does
+  the same. The next text the app tries is then refused with `40300`, which switches
+  text messages off for that account. The webhook is how the app learns at once, and
+  for every account with that number.
+- **START changes nothing in the app.** A phone that replied STOP must text START to
+  the number our texts come from before any text can reach it again: the block lasts
+  until then. The person then switches text messages back on themselves, on the
+  Reminders page, which is where they agree again. So that the page
+  can go on saying this, the `reply` notice stays through any number of saves until
+  texts are switched back on. It is cleared when the number is removed or another is
+  given. Someone who switches back on without texting START gets no text: the first
+  one is refused with `40300` and texts are switched off again.
+- **Nothing about a number or a code is logged.** The lines text messages add are
+  `reminders.sms_refused` (Telnyx's error code and the HTTP status),
+  `reminders.phone_code_failed` (the reason code), `telnyx.webhook` (the kind of event
+  and how many accounts were stopped) and the counts from the job and the
+  housekeeping. Never a phone number, a code, the words of a text or a reply, the body
+  of a webhook, or the `detail` of an error from Telnyx. No address of ours contains a
+  number or a code: both travel in the body of a request.
+- **In the download, and gone with the account.** Both new tables are in
+  `USER_DATA_TABLES`. The download shows the number, when it was confirmed, when each
+  code was sent and the `sms_*` settings. It leaves out both keyed hashes, which are of
+  use only to the app. Deleting the account deletes the rows of both tables at once.
+  Nothing is deleted at Telnyx (see "Deletion is never quietly skipped" below).
+
 ## Run it on your machine
 
 You need Node 24, pnpm 10 and Docker.
@@ -269,6 +425,13 @@ files. The reminder job does not run by itself locally. Set a reminder for
 a minute or two from now, wait for that time to pass, then open
 `http://localhost:5173/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*` to run it. The same
 address with any other `cron` value runs the hourly housekeeping.
+
+**Text messages are not pretended.** If `TELNYX_API_KEY`, `SMS_FROM` and
+`TELNYX_PUBLIC_KEY` are set in `apps/app/.dev.vars`, with `POSTAL_ADDRESS`, `pnpm dev`
+sends real texts through Telnyx, which cost money and reach a real phone. Leave them
+out unless you mean to, and use a phone of your own. A reply of STOP goes to the
+address in the Telnyx messaging profile, not to your machine; Telnyx still blocks the
+phone, and the next text to it is refused.
 
 ## Commands
 
@@ -296,6 +459,8 @@ These exist because the first version broke each of them.
 - **No test-only code in the deployed app.** Tests sign in through a fake Auth0 that
   speaks the real protocol (`apps/app/test/fake-auth0.ts`) and talk to a fake Anthropic
   API that does the same (`apps/app/test/fake-anthropic.ts`); nothing is switched off.
+  Text messages go to a stand-in for Telnyx on the same terms
+  (`apps/app/test/fake-telnyx.ts`), which also signs webhooks with a real key pair.
 - **Logs carry ids and codes only.** Never message text, emails or health data. Saving,
   changing and deleting check-ins writes no log line. A check-in request that fails
   writes the same `request.failed` line as any other, with the day and any id left out
@@ -314,14 +479,15 @@ These exist because the first version broke each of them.
   to answer normally. That is deliberate. A failure to store a crisis message must not
   go unseen. Conversation ids are left out of the logged path. Reminders keep the same
   rule: a log line of ours may hold a delivery id, a reason code or the sender's error
-  code, never an email address, the value in an unsubscribe link or the text of the
-  sender's error, which can name the address. Cloudflare's own request log is not ours
-  to write: it records the address of every request, and the address of an unsubscribe
-  link contains that link's value. The value is 64 hexadecimal characters, a shape
-  Cloudflare's documentation says it hides in the addresses it records. Cloudflare calls
-  that rule a best guess, and it has not been checked on the live app, so do not count
-  on the value being absent. Someone who read it there could switch that person's email
-  reminders off and do nothing else.
+  code, never an email address, a phone number, a code texted to a phone, the words of
+  a reply to a text, the value in an unsubscribe link or the text of the sender's
+  error, which can name the address or the number. Cloudflare's own request log is not
+  ours to write: it records the address of every request, and the address of an
+  unsubscribe link contains that link's value. The value is 64 hexadecimal characters,
+  a shape Cloudflare's documentation says it hides in the addresses it records.
+  Cloudflare calls that rule a best guess, and it has not been checked on the live app,
+  so do not count on the value being absent. Someone who read it there could switch
+  that person's email reminders off and do nothing else.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
   (a daily limit today, a paywall later) may run before the safety check. The coach
   model is never asked to reply while any message in the conversation is still waiting
@@ -334,27 +500,40 @@ These exist because the first version broke each of them.
   free text runs the word patterns on it (`supportFor`) and shows 911 and 9-8-8 at the
   bottom. Before any feature gives the coach, or any AI model, something a person wrote
   outside the chat, that text must go through the same safety check as a chat message.
+  One place is not covered, and the privacy page and the terms say so: a reply to a
+  reminder text. It is compared with the stop words and dropped. Nobody reads it and
+  no helpline is sent back.
 - **A reminder says only that a check-in is ready.** It never carries anything a person
-  wrote, their name or any detail of their health: an email can be read over a shoulder,
-  on a lock screen, or by whoever shares the inbox. The words are in one place,
-  `reminderEmail` in `src/shared/reminders.ts`.
+  wrote, their name or any detail of their health: an email or a text can be read over
+  a shoulder, on a lock screen, or by whoever shares the inbox or the phone. The words
+  are in one place, `reminderEmail` and `reminderText` in `src/shared/reminders.ts`.
 - **A reminder is never sent twice.** Missing one is the accepted cost. Anything that
   sends a reminder writes its row in `reminder_deliveries` first, and never tries again
-  after a send whose outcome it does not know.
+  after a send whose outcome it does not know. The one exception is a sender that can
+  be asked again without sending again: a text to Telnyx is retried only with the same
+  `Idempotency-Key`, the delivery row's id.
 - **The wording a person agrees to has a version.** `EMAIL_AGREEMENT_VERSION` in
-  `src/shared/reminders.ts` must change whenever the wording of `emailAgreement` does.
-  The version and the time are the record of that person's consent to be emailed.
+  `src/shared/reminders.ts` must change whenever the wording of `emailAgreement` does,
+  and `SMS_AGREEMENT_VERSION` whenever the wording of `smsAgreement` does. The version
+  and the time are the record of that person's consent to be emailed or texted.
+- **A phone number is used only after its code comes back,** and only for the code,
+  the reminders the person asked for, and matching a reply of STOP. The code is stored
+  only as a keyed hash, and how many codes can be sent is limited per person and per
+  number, so the app cannot be used to pester somebody else's phone.
 - **Anthropic is told nothing about who is writing:** no email, no account id. Only the
   conversation and the name the person asked to be called.
 - **Every query is scoped to the signed-in user's id** taken from the session, never
   from the request.
 - **Anything that changes data must come from our own pages.** The server rejects
-  write requests whose `Origin` is not the app.
+  write requests whose `Origin` is not the app. Three addresses are called from outside
+  and are let past by their exact path: Auth0's sign-out notice, the unsubscribe link
+  (`/api/reminders/stop`) and Telnyx's webhook (`/api/telnyx/webhook`). Each proves
+  itself another way, and the last two can only switch reminders off.
 - **Nothing is collected before agreement.** A new account sees only the agreement
   screen. Every route beyond the bare account uses `requireOnboarded`
   (`src/worker/middleware/require-onboarded.ts`); only reading the profile, agreeing,
-  exporting and deleting work without it, and the unsubscribe link in a reminder email,
-  which needs no sign-in.
+  exporting and deleting work without it, and the two addresses that need no sign-in:
+  the unsubscribe link in a reminder email and Telnyx's webhook.
 - **New personal data means three edits in the same pull request:** the privacy page
   (`src/client/routes/legal.tsx`), `CONSENT_VERSION` in `src/shared/legal.ts` so everyone
   is asked to agree again, and for a new table, `USER_DATA_TABLES` in
@@ -363,10 +542,13 @@ These exist because the first version broke each of them.
 - **Deletion is never quietly skipped.** A person's rows go at once. Work owed at another
   company (today: removing the Auth0 login) is written to `account_deletions` and retried
   every hour until it succeeds. When a new company starts holding personal data, deleting
-  it there becomes another step in `src/worker/account/deletion.ts`. One thing is not
-  cleared today, and the privacy page says so: Cloudflare's log of the emails it sent
+  it there becomes another step in `src/worker/account/deletion.ts`. Two things are not
+  cleared today, and the privacy page says so. Cloudflare's log of the emails it sent
   and its list of addresses it will not write to keep a person's address after their
-  account is deleted.
+  account is deleted. Telnyx's records of the texts it carried, and of a reply of STOP,
+  keep a person's number after they remove it or delete their account; so do any
+  records their mobile carrier keeps. Whether Telnyx offers a way to delete them has
+  not been looked into.
 - **An error is shown as an error.** A failed request never renders as an empty page.
 - **One error shape:** `{ "error": { "code": "...", "message": "..." } }`.
 
@@ -473,7 +655,119 @@ does not publish the numbers. When it is reached, the job stops its run, logs
 `reminders.email_refused` and tries again on later runs. A reminder that cannot be sent
 within the hour is missed.
 
-### 6. Buildkite and GitHub
+### 6. Telnyx
+
+Sends the reminder texts, and the text that carries a code to a new number. This step
+can wait: the app deploys and runs without it, and text messages then cannot be
+switched on. Do the items in this order.
+
+1. **Open a Telnyx account** for the business, add a way to pay, and complete its
+   identity checks. Verifying a toll-free number (item 4) needs the account at the
+   level Telnyx calls "Verified".
+2. **Choose where Telnyx keeps its records before anything else, and before the first
+   message.** In the Telnyx portal: Account settings > Profile > Data Storage Location >
+   Canada. It can be chosen once and cannot be changed afterwards, and the research for
+   this feature says to choose it before anything is sent. What happens to records made
+   before the choice is not known. Telnyx's documentation says the setting covers
+   records it keeps, including its record of each message, which holds the words. It
+   does not cover where a message is handled on its way. The privacy page promises
+   none of this: it tells people to treat their number and the texts as handled and
+   kept in the United States, and possibly other countries. Change the page, and
+   `CONSENT_VERSION` with it, only once Telnyx has confirmed in writing where message
+   records and their words are kept for this account.
+3. **Buy one toll-free number** with text messaging (SMS) switched on.
+4. **Have the number verified.** Submit toll-free verification in the portal. Telnyx
+   asks for the business's name, address and website, a contact person, how many texts
+   to expect, what they are for, samples of them, and how people agree to get them,
+   with a picture or the address of that screen. Since February 2026 it also asks for
+   the kind of business and its registration number, and waives the number for a sole
+   proprietor. For the samples, give the words of `reminderText` and `phoneCodeText`
+   exactly. For how people agree: they give a number, type in the code texted to it,
+   read the wording of `smsAgreement` and switch text messages on, on the Reminders
+   page. Allow one to two weeks. Telnyx's own pages say both "5 business days or less"
+   and "1-2 weeks". Until the number is verified, count on Telnyx refusing every text
+   to Canada and the United States. The app then stops its run for text messages, logs
+   `reminders.sms_refused` with the code `40329`, and marks that reminder failed.
+5. **Create a messaging profile** and put the number in it. Set the profile's inbound
+   webhook address to `https://APP_ADDRESS/api/telnyx/webhook`. That is how a reply of
+   STOP reaches the app. Leave the profile's stop words as they come. The app goes by
+   the mark Telnyx puts on a reply it took as STOP, and keeps Telnyx's own list of
+   words as a second check.
+6. **Leave message redaction off, or set it to level 1.** Redaction can be used only
+   once Telnyx's support has allowed it for the account, and is then switched on in
+   the messaging profile. Its default level, 2, hides the last four digits of the
+   sender's number in webhooks, and a reply of STOP could then not be matched to an
+   account. Telnyx would still block the phone, but the
+   app would learn of it only when its next text was refused. Redaction changes what is
+   shown when Telnyx's records are read. It does not delete anything sooner.
+7. **Set the three values.**
+   - `TELNYX_API_KEY`, an API key from the Telnyx portal, is a secret. Set it the way
+     the three in step 2 were set:
+
+     ```sh
+     pnpm --filter @kindred/app exec wrangler secret put TELNYX_API_KEY
+     ```
+
+     It is kept by Cloudflare, like those three. It is left out of `secrets.required`
+     in `apps/app/wrangler.jsonc` on purpose, because the app must deploy without it.
+     Do not add it there. The pipeline never reads it.
+   - `SMS_FROM` goes under `vars` in `apps/app/wrangler.jsonc`, in place of
+     `replace-me`: the toll-free number as `+1` and ten digits with no spaces or
+     dashes, such as `+18335550100`.
+   - `TELNYX_PUBLIC_KEY` goes in the same place: the public key the Telnyx portal
+     shows for checking webhooks. It is 32 bytes written in base64, which is 44
+     characters.
+
+   Text messages stay unavailable in the app until all three are set and
+   `POSTAL_ADDRESS` (step 5) is too. A value in the wrong form counts as not set and
+   raises no error: the Reminders page goes on saying that text messages are not
+   available yet.
+8. **Things to know afterwards.**
+   - Changing `SESSION_SECRET` makes every code that is waiting to be entered stop
+     working, and starts the count of codes sent to each number again. People who
+     were part-way through ask for a new code.
+   - `pnpm dev` sends real texts if these values are in `apps/app/.dev.vars` (see
+     "Run it on your machine").
+   - A text marked `sent` in `reminder_deliveries` was taken by Telnyx. The app does
+     not read Telnyx's later report on whether it reached the phone.
+
+**Not yet checked.** Nothing has been sent through Telnyx yet. The tests talk to a
+stand-in written from Telnyx's documentation, and they run in Node, not in the Workers
+runtime. The first time real values are in place, give a phone of your own as the
+number, enter the code, switch text messages on and wait for a reminder. Reply STOP,
+and check that the Reminders page says so and that the Worker logs show
+`telnyx.webhook` with `stopped` at 1. Then text START, switch text messages back on
+and wait for the next reminder. Watch the logs for `reminders.sms_refused` and
+`reminders.phone_code_failed`. Still open:
+
+- Whether a real webhook from Telnyx passes the signature check in the deployed app.
+  The check has only been run against keys made for testing, never against a call
+  from Telnyx.
+- The HTTP status Telnyx sends with each error code. Its documentation gives few, so
+  the app goes by the code.
+- What a reply of HELP gets. The wording people agree to says "Reply HELP for help",
+  and the app does nothing with HELP itself. Whether Telnyx answers without being set
+  up to, and in what words, is not known. Text HELP and see. If nothing useful comes
+  back, set a reply in the messaging profile that names Kindred Coach and gives the
+  contact address.
+- Whether Telnyx or the carrier sends its own reply to STOP, and what it says.
+- In which country Telnyx keeps and handles this account's messages, how long it
+  keeps its record of a message beyond the words (which it says it wipes after 10
+  days), and Telnyx's legal name and country, which the privacy page gives for every
+  other company and not yet for this one.
+- Whether Telnyx will delete its records of a number on request. Account deletion
+  does not ask it to.
+- A number that Telnyx takes a text for and then cannot deliver to, such as a phone
+  no longer in service, is not switched off: that news comes in a later webhook event,
+  which the app ignores.
+- The French stop words (ARRET) are not in Telnyx's default list or in the app's.
+- Texts go at whatever time the person chose, at night too. The research suggested
+  keeping to daytime hours. Nothing enforces that.
+- How anti-spam law applies to these texts, including whether a text must itself carry
+  the sender's contact details. The research asks for a lawyer to confirm it, as part
+  of the review of the terms and the privacy page.
+
+### 7. Buildkite and GitHub
 
 Buildkite runs the pipeline. It has no pipeline file of its own: it reads the two
 workflow files in `.github/workflows` (Buildkite's "Run GitHub Actions workflows on
@@ -497,7 +791,7 @@ that waits to be unblocked. Do not give the environment a wait timer, a deployme
 branch rule or a custom protection rule: Buildkite refuses to run the job with any of
 those.
 
-### 7. GitLab mirror
+### 8. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag on each push.
 
@@ -513,7 +807,7 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 
 Never commit to GitLab directly: the next mirror run overwrites it.
 
-### 8. Linear
+### 9. Linear
 
 Connect the GitHub integration to this repository. Put the issue key in the branch
 name or pull-request title (for example `KIN2-12`) and Linear links and moves the issue

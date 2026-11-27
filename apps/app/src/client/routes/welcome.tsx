@@ -150,19 +150,22 @@ function KeyPoints() {
       <Point title="What we collect">
         Your email address from sign-in, the province or territory you live in, and whatever you
         choose to tell Kindred Coach, in conversations with the coach and in your daily check-ins,
-        which may include details about your health and wellbeing.
+        which may include details about your health and wellbeing. A mobile number, only if you ask
+        for reminders by text message.
       </Point>
       <Point title="Why">
         To run your account and provide the coaching features. It is never sold and never used for
-        advertising. Reminders are off unless you switch them on. They go to your email address and
-        never include anything you wrote.
+        advertising. Reminders are off unless you switch them on. They go to your email address, or
+        by text message to that mobile number, and never include anything you wrote.
       </Point>
       <Point title="Who else handles it">
         The companies that run the app for us: sign-in, hosting, the database, and the AI model that
-        writes the coach's replies. The hosting company also sends any reminder emails. The database
-        is in Canada. What you write to the coach is sent to the AI company in the United States to
-        produce each reply; your check-ins are not. All of these companies are based in the United
-        States, where courts and government authorities can lawfully demand access.
+        writes the coach's replies. The hosting company also sends any reminder emails. If you ask
+        for reminders by text message, a messaging company, Telnyx, and your mobile carrier get your
+        number and the words of each text. The database is in Canada. What you write to the coach is
+        sent to the AI company in the United States to produce each reply; your check-ins are not.
+        These companies are based in the United States or may handle your information there, and
+        courts and government authorities there can lawfully demand access.
       </Point>
       <Point title="What could go wrong">
         No online service can promise perfect security. If there were a breach, what you have

@@ -10,7 +10,12 @@ import type {
   ProgressRange,
 } from "../shared/checkins.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
-import type { EmailReadiness, ReminderSettings, ReminderTime } from "../shared/reminders.ts";
+import type {
+  EmailReadiness,
+  ReminderSettings,
+  ReminderTime,
+  SmsReadiness,
+} from "../shared/reminders.ts";
 import type { AppType } from "../worker/app.ts";
 import { forgetEverythingKept } from "./kept-draft.ts";
 
@@ -269,10 +274,14 @@ export async function fetchProgress(today: string, days: ProgressRange): Promise
  * Reminders.
  */
 
-/** A person's reminder settings, and whether email can be sent for their account. */
+/**
+ * A person's reminder settings, and whether email and text messages can be sent for
+ * their account.
+ */
 export interface Reminders {
   settings: ReminderSettings;
   email: EmailReadiness;
+  sms: SmsReadiness;
 }
 
 export async function fetchReminders(): Promise<Reminders> {
@@ -288,8 +297,40 @@ export async function saveReminders(settings: {
   evening: ReminderTime;
   /** `agreedTo` is the version of the wording the person ticked, when switching email on. */
   email: { on: boolean; agreedTo?: string };
+  /** The same for text messages. Always sent, so that a save says what it means for them. */
+  sms: { on: boolean; agreedTo?: string };
 }): Promise<Reminders> {
   const res = await api.api.reminders.$put({ json: settings });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/*
+ * The phone number for text messages. Each of these acts at once and answers with
+ * everything the Reminders page shows, as it now stands. The number and the code travel
+ * in the body of the request, never in its address: addresses are written into logs.
+ */
+
+/**
+ * Stores a number as the person's, not yet confirmed, and texts a code to it. Sent
+ * again with the same number, it texts a new code and the old one stops working.
+ */
+export async function givePhoneNumber(number: string): Promise<Reminders> {
+  const res = await api.api.reminders.phone.$put({ json: { number } });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/** Confirms the number with the code that was texted to it. */
+export async function confirmPhoneNumber(code: string): Promise<Reminders> {
+  const res = await api.api.reminders.phone.confirm.$post({ json: { code } });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/** Removes the number, which also switches text message reminders off. */
+export async function removePhoneNumber(): Promise<Reminders> {
+  const res = await api.api.reminders.phone.$delete();
   if (res.status !== 200) throw await toApiError(res);
   return res.json();
 }

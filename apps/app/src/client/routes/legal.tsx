@@ -53,16 +53,31 @@ export function Privacy() {
             you choose to move them to where your device is. Whether email reminders are on, when
             you switched them on and which wording you agreed to then, and whether they were stopped
             by the link in an email or because your address could not be delivered to. A record of
-            each reminder: which kind it was, which day it was for, whether it was sent, skipped,
-            failed or missed, and a short code for the reason.
+            each reminder: which kind it was, which day it was for, whether it went by email or by
+            text message, whether it was sent, skipped, failed or missed, and a short code for the
+            reason.
+          </li>
+          <li>
+            If you ask for reminders by text message: the mobile number you give, and when you
+            confirmed it. To check that the number is yours we text a 6-digit code to it. We do not
+            keep the code itself, only a scrambled form of it made with a secret key of ours, with
+            the time it stops working and how many wrong tries it has had. For about a day after
+            each code is sent we keep a record of that: the time, your account, and a scrambled form
+            of the number it went to, made with a secret key of ours, never the number itself.
+            Whether text message reminders are on, when you switched them on and which wording you
+            agreed to then, and whether they were stopped by a reply of STOP or because the number
+            could not be texted.
           </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
           <li>
             Technical logs: the time, the page address, error codes, an internal account number, and
             for each coach reply its size and how long it took, and for reminders how many were sent
-            and a code for any that failed, never the address they went to. Never anything you or
-            the coach write. No log entry records that crisis helplines were shown.
+            and a code for any that failed, never the address or the mobile number they went to.
+            When a reply to one of our texts reaches us, the log says what kind of event it was and
+            how many accounts had text message reminders switched off by it, never the number or the
+            words of the reply. The 6-digit code texted to you is never logged. Never anything you
+            or the coach write. No log entry records that crisis helplines were shown.
           </li>
         </ul>
         <p>
@@ -80,13 +95,25 @@ export function Privacy() {
         </p>
         <p>
           Reminders are off unless you switch them on. You can switch on one for the morning
-          check-in and one for the evening reflection, each at a time you choose. They are sent by
-          email, to the email address on your account, and only after you have read and agreed to
-          how email reminders work. Apart from sign-in and your account, sending these reminders is
-          the only thing your email address is used for. We use the times you chose and their time
-          zone to work out when each reminder is due. A reminder is sent only on a day when that
-          check-in is not yet done. To know that, we look at whether the day's check-in exists, not
-          at what it says.
+          check-in and one for the evening reflection, each at a time you choose. They can be sent
+          by email, by text message, or both. Each of the two is switched on separately, and only
+          after you have read and agreed to how it works. Email reminders go to the email address on
+          your account. Apart from sign-in and your account, sending these reminders is the only
+          thing your email address is used for. We use the times you chose and their time zone to
+          work out when each reminder is due. A reminder is sent only on a day when that check-in is
+          not yet done. To know that, we look at whether the day's check-in exists, not at what it
+          says.
+        </p>
+        <p>
+          Text message reminders are a second, optional way to be reminded. They go to a Canadian or
+          US mobile number that you give us for this. Before any reminder is sent to it, we text a
+          6-digit code to the number and you type the code in, which shows that the phone is yours.
+          The code works for 10 minutes, and for no more than five wrong tries. So that nobody can
+          use this to pester someone else's phone, we limit how many codes can be sent in an hour
+          and in a day, both for one account and to any one number whichever account asks. The
+          record of codes sent, described above, is what those limits are counted from. Your number
+          is used to send that code and the reminders you asked for, and to match a reply of STOP to
+          your account. It is used for nothing else.
         </p>
         <p>
           A reminder email says that a check-in is ready and gives a link to the app. It says who
@@ -95,9 +122,27 @@ export function Privacy() {
           Kindred Coach to anyone who can see your inbox or the notification on your screen.
         </p>
         <p>
+          A reminder text says that a check-in is ready, gives a link to the app, and says that you
+          can reply STOP to stop. Every text comes from the same phone number, which you are shown
+          before you switch text message reminders on. Like a reminder email, a text never contains
+          anything you wrote, your name, or anything about your health. A text usually shows on your
+          phone's lock screen, so it shows that you use Kindred Coach to anyone who can see your
+          phone.
+        </p>
+        <p>
           If email cannot be delivered to your address, email reminders are switched off
           automatically, and the Reminders page says so. They stay off until you switch them back
-          on, even when the cause was a passing one such as a full mailbox.
+          on, even when the cause was a passing one such as a full mailbox. The same happens to text
+          message reminders if a text is refused because your number cannot be texted.
+        </p>
+        <p>
+          If you reply STOP to one of our texts, the phone companies that carry them block our texts
+          to your phone. When we are told of your reply, we switch text message reminders off for
+          every account that has that number, and the Reminders page says so. To start again, first
+          text START from that phone to the number our texts come from, which lifts the block. Then
+          switch text message reminders back on on the Reminders page, where you are asked to agree
+          again. Nobody reads a reply to one of our texts. Our server looks only at whether a reply
+          is a word such as STOP, and does not keep it.
         </p>
         <p>
           Your check-ins are not sent to any AI model, and the coach cannot see them. They are
@@ -155,12 +200,28 @@ export function Privacy() {
             such as a full mailbox, for a week after most refusals, and with no end date when the
             mailbox does not exist or after a complaint.
           </li>
+          <li>
+            <strong>Telnyx</strong> is the company that carries the text messages. It is used for
+            nothing else, and is told nothing about you unless you give a mobile number for text
+            message reminders. As soon as you give a number, Telnyx receives it with the words of
+            the text that carries your code. After that it receives your number and the words of
+            each reminder text, which never include anything you wrote, and anything you send in
+            reply to our texts, such as STOP. Telnyx does not promise to handle texts inside Canada,
+            and we have not confirmed in which country it keeps its records of them. Treat your
+            number and these texts as handled and kept in the United States, and possibly other
+            countries. Telnyx says it keeps the words of a text for up to 10 days. We do not know
+            how long it keeps the rest of its record of a text, which includes your number. If you
+            reply STOP, Telnyx keeps a record of that, and blocks our texts to your number until you
+            text START. From Telnyx, each text goes to your own mobile carrier, which delivers it to
+            your phone. Your carrier handles your number and the words of the text under its own
+            rules, and any record it keeps is its own.
+          </li>
         </ul>
         <p>
-          Because these companies are based in the United States, and because some handling happens
-          outside Canada, your information may be accessed by courts, law enforcement and national
-          security authorities of those countries under their laws, as well as by Canadian
-          authorities under Canadian law.
+          Because these companies are based in the United States or may handle your information
+          there, and because some handling happens outside Canada, your information may be accessed
+          by courts, law enforcement and national security authorities of those countries under
+          their laws, as well as by Canadian authorities under Canadian law.
         </p>
       </Section>
 
@@ -177,12 +238,28 @@ export function Privacy() {
           backups disappear as those backups expire.
         </p>
         <p>
-          Your reminder times and settings, and the record of when you agreed to email reminders,
-          stay while your account is open, also after you switch reminders off. The record of each
-          reminder is kept for 90 days and then deleted automatically. All of this is in the
+          Your reminder times and settings, and the record of when you agreed to email reminders and
+          to text message reminders, stay while your account is open, also after you switch
+          reminders off or remove your mobile number. The record of each reminder, by email or by
+          text message, is kept for 90 days and then deleted automatically. All of this is in the
           download of your information, and is deleted with your account. Cloudflare's log of sent
           emails and its list of addresses it will not write to are kept by Cloudflare, as described
           above. Deleting your account does not remove your address from them.
+        </p>
+        <p>
+          Your mobile number stays with your account, whether or not you confirmed it, until you
+          remove it on the Reminders page, give a different number, or delete your account. The
+          scrambled form of a code is replaced when you ask for a new code, and removed when the
+          code is used, after five wrong tries, or with the number. The record of each code sent is
+          deleted about a day after the code was sent, by a job that runs every hour. Because that
+          record outlasts the number, the scrambled form of a number you have removed can stay for
+          up to about a day after the last code was sent to it. Your number, when you confirmed it
+          and when each code was sent are in the download of your information; the scrambled forms
+          are left out, because they are of use only to us. Deleting your account removes all of
+          this from our database straight away. Removing your number, or deleting your account, does
+          not remove anything from Telnyx's records or your mobile carrier's. Those are theirs to
+          keep or delete under their own rules, as described above, and we do not at present ask
+          them to delete anything.
         </p>
       </Section>
 
@@ -204,7 +281,9 @@ export function Privacy() {
           <li>
             <strong>Stop reminders:</strong> switch them off on the Reminders page, or use the link
             in any reminder email. The link works without signing in, and opens a page that asks you
-            to confirm. Either way they stop straight away.
+            to confirm. Either way they stop straight away. The link stops email reminders only. To
+            stop text message reminders, switch them off on the Reminders page, remove your number
+            there, or reply STOP to any of our texts.
           </li>
           <li>
             <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed
@@ -264,16 +343,30 @@ export function Terms() {
 
       <Section title="Reminders">
         <p>
-          You can ask for an email reminder of your morning check-in and of your evening reflection,
-          each at a time you choose. Reminders are off unless you switch them on, and one is sent
-          only on a day when that check-in is not yet done. You can stop them at any time, on the
-          Reminders page or with the link in any reminder email.
+          You can ask for a reminder of your morning check-in and of your evening reflection, each
+          at a time you choose, by email, by text message, or both. Reminders are off unless you
+          switch them on, and one is sent only on a day when that check-in is not yet done. You can
+          stop them at any time: on the Reminders page, with the link in any reminder email, or by
+          replying STOP to any reminder text.
+        </p>
+        <p>
+          Text message reminders go to a Canadian or US mobile number that you give and then confirm
+          with a code we text to it. Give only a number that is your own, and remove it on the
+          Reminders page if it stops being yours. No more than two reminder texts are sent in a day.
+          We do not charge for them, but your mobile carrier may: message and data rates may apply.
+          After a reply of STOP, our texts to that phone are blocked. To get them again, text START
+          to the number they came from, then switch them back on on the Reminders page. Nobody reads
+          replies to our texts. For help, write to{" "}
+          <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="underline">
+            {PRIVACY_CONTACT_EMAIL}
+          </a>
+          .
         </p>
         <p>
           Reminders are a convenience. One is normally sent within about five minutes after the time
           you chose, but it can be late, and it is dropped if it cannot be sent within an hour. It
-          may also not arrive at all. Do not rely on a reminder for anything important, such as
-          taking medication.
+          may also not arrive at all, by email or by text message. Do not rely on a reminder for
+          anything important, such as taking medication.
         </p>
       </Section>
 

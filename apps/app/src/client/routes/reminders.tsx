@@ -7,9 +7,11 @@ import {
   emailAgreement,
   REMINDER_KINDS,
   REMINDER_LABELS,
+  type ReminderChannel,
   type ReminderKind,
   type ReminderSettings,
   type ReminderTime,
+  SMS_AGREEMENT_VERSION,
 } from "../../shared/reminders.ts";
 import { isClockTime, isTimeZone } from "../../shared/zone-time.ts";
 import { ApiError, fetchReminders, type Reminders as Loaded, saveReminders } from "../api.ts";
@@ -19,18 +21,24 @@ import {
   mainButton,
   quietButton,
   SaveProblem,
+  Support,
 } from "../components/entry.tsx";
+import { notice, TextMessages, textingTo, tickBox, usePhoneSteps } from "./reminder-texts.tsx";
 
 /*
  * Where a person chooses their reminders: a time for the morning check-in, a time for
- * the evening reflection, and whether they are sent by email.
+ * the evening reflection, and whether they are sent by email, by text message or both.
+ * The text message part is in `reminder-texts.tsx`.
  *
  * What this page keeps to:
  * - Email is switched on only by someone who has been shown what will be sent and has
- *   ticked the box. That tick is their consent, and the server records it.
+ *   ticked the box. That tick is their consent, and the server records it. Text
+ *   messages are the same, with their own wording and their own tick.
  * - The time zone never changes behind anyone's back. A person who travels is told
  *   their device is somewhere else and chooses whether the reminders move with them.
- * - Nothing here is free text, so there is nothing for the crisis word patterns to read.
+ * - The only things typed here are a phone number and a code. A person can still type
+ *   anything into them, so the crisis word patterns read them when a button is pressed,
+ *   and the helplines are shown at the bottom of the page.
  */
 
 export const remindersKey = ["reminders"] as const;
@@ -40,8 +48,9 @@ const useReminders = () =>
   useQuery({
     queryKey: remindersKey,
     queryFn: fetchReminders,
-    // Email can be switched off from outside this page: by the link in a reminder, or by
-    // us when the address stops working. The form must start from what is true now.
+    // Email and texts can be switched off from outside this page: by the link in a
+    // reminder, by a reply of STOP, or by us when the address or the number stops
+    // working. The form must start from what is true now.
     staleTime: 0,
     gcTime: 0,
     // Not read again under a half-changed form just because the connection came back.
@@ -112,11 +121,32 @@ function stoppedNotice(
     : `We could not deliver email to ${address ?? "your address"}, so email reminders were switched off. If that address is working again, you can switch them back on.`;
 }
 
-const tickBox = "size-4 shrink-0 accent-brand";
-const notice = "rounded-lg bg-stone-100 p-3 text-sm dark:bg-stone-900";
+const ROUTE_HEADINGS: Record<ReminderChannel, string> = {
+  email: "By email",
+  sms: "By text message",
+};
+
+type Sent = Parameters<typeof saveReminders>[0];
+
+/**
+ * Which of the two routes a save was refused about, when it was about one. The reason
+ * is then shown under that route's heading.
+ */
+function routeRefused(error: unknown, sent: Sent | undefined): ReminderChannel | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || sent === undefined) return null;
+  if (error.code === "email_unavailable") return "email";
+  if (error.code === "sms_unavailable") return "sms";
+  if (error.code !== "agreement_needed") return null;
+  // The server's answer has the same code for both routes. Going by what was sent:
+  // only a route that was asked to be on can be waiting for agreement.
+  if (!sent.sms.on) return "email";
+  if (!sent.email.on) return "sms";
+  // Both were asked to be on, so only the server's words can say which it means.
+  return /text message/i.test(error.message) ? "sms" : "email";
+}
 
 function ReminderForm({ loaded }: { loaded: Loaded }) {
-  const { settings, email } = loaded;
+  const { settings, email, sms } = loaded;
   const queryClient = useQueryClient();
   const whyNotId = useId();
 
@@ -128,16 +158,20 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   });
   const [emailWanted, setEmailWanted] = useState(settings.email.on);
   const [agreed, setAgreed] = useState(false);
+  const [smsWanted, setSmsWanted] = useState(settings.sms.on);
+  const [smsAgreed, setSmsAgreed] = useState(false);
   const [device] = useState(deviceZone);
   // The zone that will be sent. It starts as the saved one, and moves only when chosen.
   const [zone, setZone] = useState(settings.timeZone ?? device);
   /** Why pressing Save sent nothing. */
   const [refused, setRefused] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // The wording this page shows is older than the one the server asks people to agree to.
-  const [wordingChanged, setWordingChanged] = useState(false);
-  // One press, one save: a second press can land before the page has drawn Save as busy.
-  const saving = useRef(false);
+  // The wording this page shows for one route is older than the one the server asks
+  // people to agree to.
+  const [wordingChanged, setWordingChanged] = useState<ReminderChannel | null>(null);
+  // One press, one request: a second press can land before the page has drawn Save as
+  // busy. The steps for a phone number share it, so that a save and a step never cross.
+  const writing = useRef(false);
   const zoneLines = useRef<HTMLDivElement>(null);
 
   // Where reminders can be emailed, and the mailing address the agreement must show.
@@ -150,6 +184,10 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   const emailOn = emailWanted && (sendTo !== null || settings.email.on);
   // Going by what the server holds, never by what this page showed a minute ago.
   const switchingOn = emailOn && !settings.email.on;
+  // The same for text messages, which need a confirmed number.
+  const textTo = textingTo(sms);
+  const smsOn = smsWanted && (textTo !== null || settings.sms.on);
+  const smsSwitchingOn = smsOn && !settings.sms.on;
 
   const save = useMutation({
     mutationFn: saveReminders,
@@ -159,25 +197,54 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
       setTimes({ morning: answer.settings.morning, evening: answer.settings.evening });
       setEmailWanted(answer.settings.email.on);
       setAgreed(false);
+      setSmsWanted(answer.settings.sms.on);
+      setSmsAgreed(false);
       setSaved(true);
     },
     onError: (error, sent) => {
       if (!(error instanceof ApiError) || error.status !== 409) return;
       // Agreement was sent and still refused: the wording has changed since this page
       // was loaded. Only a reload brings the new wording, so the tick is taken back.
-      if (error.code === "agreement_needed" && sent.email.agreedTo !== undefined) {
-        setAgreed(false);
-        setWordingChanged(true);
+      const route = routeRefused(error, sent);
+      if (
+        error.code === "agreement_needed" &&
+        route !== null &&
+        sent[route].agreedTo !== undefined
+      ) {
+        if (route === "email") setAgreed(false);
+        else setSmsAgreed(false);
+        setWordingChanged(route);
         return;
       }
       // Otherwise the server holds something this page did not know: email was switched
-      // off by a link meanwhile, say. Read the settings again, so that the page shows
-      // it and asks for whatever is now needed.
+      // off by a link meanwhile, say, or texts by a reply of STOP. Read the settings
+      // again, so that the page shows it and asks for whatever is now needed.
       return queryClient.invalidateQueries({ queryKey: remindersKey });
     },
     onSettled: () => {
-      saving.current = false;
+      writing.current = false;
     },
+  });
+  // A save refused about one route is explained under that route's heading.
+  const routeProblem =
+    save.isError && wordingChanged === null ? routeRefused(save.error, save.variables) : null;
+
+  const phone = usePhoneSteps({
+    sms,
+    textsOn: settings.sms.on,
+    writing,
+    onAnswer: (answer) => {
+      queryClient.setQueryData(remindersKey, answer);
+      // Only what the step changed is taken from the answer: the times, the zone and
+      // the email switch stay as they are being chosen. Giving or removing a number
+      // switches texts off on the server, and a number just confirmed has them off.
+      setSmsWanted(answer.settings.sms.on);
+      setSmsAgreed(false);
+      setRefused(null);
+      // What a save was refused for about text messages has just been changed.
+      if (routeProblem === "sms") save.reset();
+    },
+    readAgain: () => queryClient.invalidateQueries({ queryKey: remindersKey }),
   });
 
   const changed = () => {
@@ -207,193 +274,257 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   const storedZone =
     settings.timeZone !== null && settings.timeZone !== zone ? settings.timeZone : null;
 
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (saving.current) return;
-        setSaved(false);
-        const noTime = REMINDER_KINDS.find(
-          (kind) => times[kind].on && !isClockTime(times[kind].at),
-        );
-        if (noTime !== undefined) {
-          refuse(
-            `Choose a time for the ${REMINDER_LABELS[noTime].toLowerCase()}, or switch it off. Nothing has been saved.`,
-          );
-          return;
-        }
-        if (switchingOn && !agreed) {
-          refuse(
-            "Tick the box to agree to get these emails, or switch email off. Nothing has been saved.",
-          );
-          return;
-        }
-        setRefused(null);
-        saving.current = true;
-        // A reminder that is off, with its time box emptied, keeps the time it had.
-        const time = (kind: ReminderKind): ReminderTime => ({
-          on: times[kind].on,
-          at: isClockTime(times[kind].at) ? times[kind].at : settings[kind].at,
-        });
-        save.mutate({
-          timeZone: zone,
-          morning: time("morning"),
-          evening: time("evening"),
-          // Agreement is sent only at the moment email is switched on, with the version
-          // of the wording that was on the screen when the box was ticked.
-          email: switchingOn ? { on: true, agreedTo: EMAIL_AGREEMENT_VERSION } : { on: emailOn },
-        });
-      }}
-    >
-      {/* Not while it is being saved: what was changed then would not be in what was sent. */}
-      <fieldset disabled={save.isPending} className="min-w-0 space-y-8">
-        <section>
-          <div className="space-y-3">
-            {REMINDER_KINDS.map((kind) => (
-              <ReminderRow
-                key={kind}
-                kind={kind}
-                value={times[kind]}
-                onChange={(next) => setTime(kind, next)}
-              />
-            ))}
-          </div>
+  // What nothing can be sent without, in words: email, or texts where they are offered.
+  const canText = sms.state !== "not_set_up";
 
-          <div
-            ref={zoneLines}
-            tabIndex={-1}
-            role="status"
-            className="mt-3 text-sm text-stone-600 outline-none dark:text-stone-400"
-          >
-            <p>
-              Times are in {zoneName(zone)}
-              {settings.timeZone === null && ", the time zone of this device"}.
+  return (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          // Before anything else, so that it does not depend on what is then saved or
+          // refused: something typed where the number goes is never sent by Save.
+          phone.checkWriting();
+          if (writing.current) return;
+          setSaved(false);
+          const noTime = REMINDER_KINDS.find(
+            (kind) => times[kind].on && !isClockTime(times[kind].at),
+          );
+          if (noTime !== undefined) {
+            refuse(
+              `Choose a time for the ${REMINDER_LABELS[noTime].toLowerCase()}, or switch it off. Nothing has been saved.`,
+            );
+            return;
+          }
+          if (switchingOn && !agreed) {
+            refuse(
+              "Tick the box to agree to get these emails, or switch email off. Nothing has been saved.",
+            );
+            return;
+          }
+          if (smsSwitchingOn && !smsAgreed) {
+            refuse(
+              "Tick the box to agree to get these texts, or switch text messages off. Nothing has been saved.",
+            );
+            return;
+          }
+          setRefused(null);
+          // What an earlier save was told is no longer the thing to read.
+          setWordingChanged(null);
+          writing.current = true;
+          // A reminder that is off, with its time box emptied, keeps the time it had.
+          const time = (kind: ReminderKind): ReminderTime => ({
+            on: times[kind].on,
+            at: isClockTime(times[kind].at) ? times[kind].at : settings[kind].at,
+          });
+          save.mutate({
+            timeZone: zone,
+            morning: time("morning"),
+            evening: time("evening"),
+            // Agreement is sent only at the moment email is switched on, with the version
+            // of the wording that was on the screen when the box was ticked.
+            email: switchingOn ? { on: true, agreedTo: EMAIL_AGREEMENT_VERSION } : { on: emailOn },
+            // Always sent, so that every save says what it means for text messages. The
+            // same rule for agreement, with the text message wording.
+            sms: smsSwitchingOn ? { on: true, agreedTo: SMS_AGREEMENT_VERSION } : { on: smsOn },
+          });
+        }}
+      >
+        {/* Not while it is being saved: what was changed then would not be in what was sent. */}
+        <fieldset disabled={save.isPending} className="min-w-0 space-y-8">
+          <section>
+            <div className="space-y-3">
+              {REMINDER_KINDS.map((kind) => (
+                <ReminderRow
+                  key={kind}
+                  kind={kind}
+                  value={times[kind]}
+                  onChange={(next) => setTime(kind, next)}
+                />
+              ))}
+            </div>
+
+            <div
+              ref={zoneLines}
+              tabIndex={-1}
+              role="status"
+              className="mt-3 text-sm text-stone-600 outline-none dark:text-stone-400"
+            >
+              <p>
+                Times are in {zoneName(zone)}
+                {settings.timeZone === null && ", the time zone of this device"}.
+              </p>
+              {zone !== device && (
+                <p className="mt-1">
+                  This device is on {zoneName(device)}. Reminders keep to {placeTime(zone)} unless
+                  you switch.
+                </p>
+              )}
+              {storedZone !== null && (
+                <p className="mt-1">
+                  Until you save, your reminders stay on {zoneName(storedZone)}.
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
+                {zone !== device && (
+                  <button type="button" className={quietButton} onClick={() => chooseZone(device)}>
+                    Switch to {placeTime(device)}
+                  </button>
+                )}
+                {storedZone !== null && storedZone !== device && (
+                  <button
+                    type="button"
+                    className={quietButton}
+                    onClick={() => chooseZone(storedZone)}
+                  >
+                    Keep {placeTime(storedZone)}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-lg font-semibold">By email</h2>
+            <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
+              Reminder emails never contain anything you wrote.
             </p>
-            {zone !== device && (
-              <p className="mt-1">
-                This device is on {zoneName(device)}. Reminders keep to {placeTime(zone)} unless you
-                switch.
+            {settings.email.stopped !== null && (
+              <p role="note" className={`${notice} mt-3`}>
+                {stoppedNotice(settings.email.stopped, email.address)}
               </p>
             )}
-            {storedZone !== null && (
-              <p className="mt-1">Until you save, your reminders stay on {zoneName(storedZone)}.</p>
+            <label className="mt-3 flex items-center gap-3 font-medium">
+              <input
+                type="checkbox"
+                className={tickBox}
+                checked={emailOn}
+                disabled={sendTo === null && !emailOn}
+                aria-describedby={email.state === "ready" ? undefined : whyNotId}
+                onChange={(event) => {
+                  setEmailWanted(event.target.checked);
+                  // Agreeing belongs to one switching-on. Off and on again asks again.
+                  setAgreed(false);
+                  changed();
+                }}
+              />
+              <span className="min-w-0 break-words">
+                {email.address === null ? "Email me" : `Email me at ${email.address}`}
+              </span>
+            </label>
+            {email.state !== "ready" && (
+              <p id={whyNotId} className="mt-2 text-sm">
+                {WHY_NO_EMAIL[email.state]}
+              </p>
             )}
-            <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
-              {zone !== device && (
-                <button type="button" className={quietButton} onClick={() => chooseZone(device)}>
-                  Switch to {placeTime(device)}
-                </button>
-              )}
-              {storedZone !== null && storedZone !== device && (
-                <button
-                  type="button"
-                  className={quietButton}
-                  onClick={() => chooseZone(storedZone)}
-                >
-                  Keep {placeTime(storedZone)}
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
+            {switchingOn && sendTo !== null && (
+              <div className="mt-3 space-y-2 rounded-lg border border-stone-300 p-4 text-sm dark:border-stone-700">
+                {emailAgreement(sendTo.address, sendTo.postalAddress).map((paragraph) => (
+                  <p key={paragraph}>{paragraph}</p>
+                ))}
+                <label className="flex items-start gap-3 pt-1 font-medium">
+                  <input
+                    type="checkbox"
+                    className={`${tickBox} mt-0.5`}
+                    checked={agreed}
+                    onChange={(event) => {
+                      setAgreed(event.target.checked);
+                      changed();
+                    }}
+                  />
+                  <span>I agree to get these emails</span>
+                </label>
+              </div>
+            )}
+            {routeProblem === "email" && (
+              <div className="mt-3">
+                <SaveProblem error={save.error} />
+              </div>
+            )}
+          </section>
 
-        <section>
-          <h2 className="text-lg font-semibold">By email</h2>
-          <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
-            Reminder emails never contain anything you wrote.
-          </p>
-          {settings.email.stopped !== null && (
-            <p role="note" className={`${notice} mt-3`}>
-              {stoppedNotice(settings.email.stopped, email.address)}
-            </p>
-          )}
-          <label className="mt-3 flex items-center gap-3 font-medium">
-            <input
-              type="checkbox"
-              className={tickBox}
-              checked={emailOn}
-              disabled={sendTo === null && !emailOn}
-              aria-describedby={email.state === "ready" ? undefined : whyNotId}
-              onChange={(event) => {
-                setEmailWanted(event.target.checked);
-                // Agreeing belongs to one switching-on. Off and on again asks again.
-                setAgreed(false);
-                changed();
-              }}
-            />
-            <span className="min-w-0 break-words">
-              {email.address === null ? "Email me" : `Email me at ${email.address}`}
-            </span>
-          </label>
-          {email.state !== "ready" && (
-            <p id={whyNotId} className="mt-2 text-sm">
-              {WHY_NO_EMAIL[email.state]}
-            </p>
-          )}
-          {switchingOn && sendTo !== null && (
-            <div className="mt-3 space-y-2 rounded-lg border border-stone-300 p-4 text-sm dark:border-stone-700">
-              {emailAgreement(sendTo.address, sendTo.postalAddress).map((paragraph) => (
-                <p key={paragraph}>{paragraph}</p>
-              ))}
-              <label className="flex items-start gap-3 pt-1 font-medium">
-                <input
-                  type="checkbox"
-                  className={`${tickBox} mt-0.5`}
-                  checked={agreed}
-                  onChange={(event) => {
-                    setAgreed(event.target.checked);
-                    changed();
-                  }}
-                />
-                <span>I agree to get these emails</span>
-              </label>
-            </div>
-          )}
-        </section>
-      </fieldset>
+          <TextMessages
+            loaded={loaded}
+            steps={phone}
+            on={smsOn}
+            switchingOn={smsSwitchingOn}
+            agreed={smsAgreed}
+            onSwitch={(on) => {
+              setSmsWanted(on);
+              // Agreeing belongs to one switching-on. Off and on again asks again.
+              setSmsAgreed(false);
+              changed();
+            }}
+            onAgree={(next) => {
+              setSmsAgreed(next);
+              changed();
+            }}
+            saveProblem={routeProblem === "sms" ? save.error : null}
+          />
+        </fieldset>
 
-      {/* Said, not enforced: the times are worth saving before email is sorted out. */}
-      {anyOn && !emailOn && (
-        <p role="status" className={`${notice} mt-6`}>
-          A reminder is switched on, but nothing will be sent until email is switched on too.
-        </p>
-      )}
-      {emailOn && !anyOn && (
-        <p role="status" className={`${notice} mt-6`}>
-          Email is switched on, but no reminder is, so nothing will be sent.
-        </p>
-      )}
-
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <button type="submit" className={mainButton} disabled={save.isPending}>
-          {save.isPending ? "Saving…" : "Save"}
-        </button>
-        {saved && (
-          <p role="status" className="text-sm">
-            Saved.
+        {/* Said, not enforced: the times are worth saving before email is sorted out. */}
+        {anyOn && !emailOn && !smsOn && (
+          <p role="status" className={`${notice} mt-6`}>
+            A reminder is switched on, but nothing will be sent until{" "}
+            {canText ? "email or text messages are" : "email is"} switched on too.
           </p>
         )}
-      </div>
-      {refused !== null && (
-        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
-          {refused}
-        </p>
-      )}
-      {wordingChanged ? (
-        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
-          The wording for email reminders has changed, so nothing was saved. Reload to read it.{" "}
-          <button type="button" className="underline" onClick={() => window.location.reload()}>
-            Reload
+        {(emailOn || smsOn) && !anyOn && (
+          <p role="status" className={`${notice} mt-6`}>
+            {emailOn && smsOn
+              ? "Email and text messages are"
+              : emailOn
+                ? "Email is"
+                : "Text messages are"}{" "}
+            switched on, but no reminder is, so nothing will be sent.
+          </p>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          {/* Not while a phone number step is on its way either: the two never cross. */}
+          <button type="submit" className={mainButton} disabled={save.isPending || phone.pending}>
+            {save.isPending ? "Saving…" : "Save"}
           </button>
-        </p>
-      ) : (
-        save.isError && (
-          <div className="mt-3">
-            <SaveProblem error={save.error} />
-          </div>
-        )
-      )}
-    </form>
+          {saved && (
+            <p role="status" className="text-sm">
+              Saved.
+            </p>
+          )}
+        </div>
+        {refused !== null && (
+          <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
+            {refused}
+          </p>
+        )}
+        {wordingChanged !== null ? (
+          <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
+            The wording for {wordingChanged === "email" ? "email" : "text message"} reminders has
+            changed, so nothing was saved. Reload to read it.{" "}
+            <button type="button" className="underline" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          </p>
+        ) : routeProblem !== null ? (
+          // Said aloud where the reason is. This line is for someone looking at Save.
+          <p className="mt-3 text-sm text-red-700 dark:text-red-400">
+            Nothing was saved. The reason is under "{ROUTE_HEADINGS[routeProblem]}", above.
+          </p>
+        ) : (
+          save.isError && (
+            <div className="mt-3">
+              <SaveProblem error={save.error} />
+            </div>
+          )
+        )}
+        {/* Only once there is something to say: the page has other places where a
+            problem is said aloud, and an empty one here would be found among them. */}
+        {phone.support !== null && <Support text={phone.support} />}
+      </form>
+      {/* The forms the phone number steps belong to. Outside the form above, so that
+        pressing Enter in the number or the code never saves the page. */}
+      {phone.forms}
+    </>
   );
 }
 

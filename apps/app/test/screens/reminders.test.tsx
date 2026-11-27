@@ -11,6 +11,7 @@ import {
   EMAIL_AGREEMENT_VERSION,
   type EmailReadiness,
   emailAgreement,
+  type SmsReadiness,
 } from "../../src/shared/reminders.ts";
 
 /*
@@ -40,6 +41,19 @@ const PROFILE: Profile = {
 };
 
 const READY: EmailReadiness = { address: ADDRESS, state: "ready", postalAddress: POSTAL_ADDRESS };
+/**
+ * Text messages are not set up on the copy of the app these tests look at, so the page
+ * is what it was before they existed. `reminder-texts.test.tsx` has the rest.
+ */
+const NO_TEXTS: SmsReadiness = {
+  number: null,
+  confirmed: false,
+  state: "not_set_up",
+  from: null,
+  postalAddress: null,
+};
+/** What every save says about text messages when they have never been switched on. */
+const TEXTS_OFF = { on: false };
 
 /** What the server says for someone who has never saved a reminder. */
 const NEVER_SAVED: Loaded = {
@@ -51,6 +65,7 @@ const NEVER_SAVED: Loaded = {
     sms: { on: false, stopped: null },
   },
   email: READY,
+  sms: NO_TEXTS,
 };
 /** Someone in Toronto with a morning reminder, sent by email. */
 const BY_EMAIL: Loaded = {
@@ -62,6 +77,7 @@ const BY_EMAIL: Loaded = {
     sms: { on: false, stopped: null },
   },
   email: READY,
+  sms: NO_TEXTS,
 };
 /** The same person with email switched off. */
 const EMAIL_OFF: Loaded = {
@@ -240,6 +256,7 @@ describe("the reminders page", () => {
       morning: { on: false, at: "08:00" },
       evening: { on: false, at: "20:00" },
       email: { on: false },
+      sms: TEXTS_OFF,
     });
     // Now that it is saved, it is simply the zone the times are in.
     expect(screen.getByText("Times are in St Johns time (America/St_Johns).")).toBeTruthy();
@@ -261,6 +278,7 @@ describe("the reminders page", () => {
       morning: { on: true, at: "07:15" },
       evening: { on: false, at: "20:00" },
       email: { on: false },
+      sms: TEXTS_OFF,
     });
     // Still true after saving, so still said.
     expect(screen.getByText(/nothing will be sent until email is switched on too/)).toBeTruthy();
@@ -293,6 +311,7 @@ describe("the reminders page", () => {
       morning: { on: true, at: "07:30" },
       evening: { on: false, at: "22:45" },
       email: { on: true },
+      sms: TEXTS_OFF,
     });
     expect(field(`${EVENING} time`).value).toBe("22:45");
   });
@@ -319,6 +338,7 @@ describe("the reminders page", () => {
       morning: { on: false, at: "07:30" },
       evening: { on: false, at: "21:00" },
       email: { on: true },
+      sms: TEXTS_OFF,
     });
     expect(field(`${MORNING} time`).value).toBe("07:30");
     expect(field(`${EVENING} time`).value).toBe("21:00");
@@ -422,6 +442,7 @@ describe("the time zone", () => {
       morning: { on: true, at: "07:30" },
       evening: { on: false, at: "21:00" },
       email: { on: true },
+      sms: TEXTS_OFF,
     });
     expect(screen.getByText("Times are in Edmonton time (America/Edmonton).")).toBeTruthy();
     expect(screen.queryByText(/Until you save/)).toBeNull();
@@ -461,6 +482,7 @@ describe("switching email on", () => {
       morning: { on: true, at: "07:30" },
       evening: { on: false, at: "21:00" },
       email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION },
+      sms: TEXTS_OFF,
     });
   });
 
@@ -541,6 +563,7 @@ describe("switching email on", () => {
       server.reminders = {
         settings: EMAIL_OFF.settings,
         email: { address, state, postalAddress: state === "not_set_up" ? null : POSTAL_ADDRESS },
+        sms: NO_TEXTS,
       };
       open("/reminders");
       const email = (await screen.findByLabelText(label)) as HTMLInputElement;
@@ -674,6 +697,7 @@ describe("a save that does not work", () => {
       morning: { on: true, at: "05:45" },
       evening: { on: true, at: "23:10" },
       email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION },
+      sms: TEXTS_OFF,
     };
     expect(sent.map((request) => request.body)).toEqual([everything, everything]);
   });
@@ -731,6 +755,7 @@ describe("a save that does not work", () => {
       morning: { on: true, at: "06:50" },
       evening: { on: false, at: "21:00" },
       email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION },
+      sms: TEXTS_OFF,
     });
     expect(sent).toHaveLength(2);
   });
