@@ -1,3 +1,6 @@
+# Buildkite runs this file. GitHub Actions should be switched off for the repository.
+# Buildkite only finds it here, so do not move or delete it (see the README,
+# "Buildkite and GitHub"). Secrets come from Buildkite, variables from GitHub.
 name: Mirror to GitLab
 
 # GitHub is the source of truth. GitLab receives an exact copy of every branch and

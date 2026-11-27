@@ -308,16 +308,29 @@ login domain.
    or `chat.reply_failed`. The tests cover the app's side of the conversation with
    Anthropic, not Anthropic's.
 
-### 5. GitHub
+### 5. Buildkite and GitHub
 
-Repository **secrets**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
-`DATABASE_MIGRATE_URL` (the schema-owner role).
+Buildkite runs the pipeline. It has no pipeline file of its own: it reads the two
+workflow files in `.github/workflows` (Buildkite's "Run GitHub Actions workflows on
+Buildkite", which is a public preview). Those files must stay where they are. Deleting
+or moving them leaves Buildkite with nothing to run: no tests, no deploy, no mirror.
 
-Repository **variables**: `APP_BASE_URL`, then `DEPLOY_ENABLED` = `true` once everything
-above is in place. Until then pushes to `main` are tested but not deployed.
+Switch GitHub's own runner off so that nothing runs twice: in the repository's
+**Settings > Actions > General**, choose **Disable actions**.
 
-Create an environment named `production` and add yourself as a required reviewer if
-you want to approve each deploy.
+**Secrets** go in Buildkite, which does not copy them from GitHub:
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_MIGRATE_URL` (the
+schema-owner role).
+
+**Variables** stay in GitHub as repository variables, where Buildkite reads them:
+`APP_BASE_URL`, then `DEPLOY_ENABLED` = `true` once everything above is in place. Until
+then pushes to `main` are tested but not deployed.
+
+The deploy job names a GitHub environment, `production`. Add yourself to it as a
+required reviewer if you want to approve each deploy; Buildkite turns that into a step
+that waits to be unblocked. Do not give the environment a wait timer, a deployment
+branch rule or a custom protection rule: Buildkite refuses to run the job with any of
+those.
 
 ### 6. GitLab mirror
 
@@ -327,9 +340,9 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 2. Generate a key pair: `ssh-keygen -t ed25519 -f gitlab_mirror -N ""`.
 3. In GitLab, add `gitlab_mirror.pub` as a **deploy key with write access**, and allow
    it to push to the protected `main` branch.
-4. In GitHub, add the private key as the secret `GITLAB_MIRROR_SSH_KEY`, and set the
-   variables `GITLAB_MIRROR_URL` (for example `git@gitlab.com:GROUP/kindred-coach-v2.git`)
-   and `GITLAB_KNOWN_HOSTS` (the output of `ssh-keyscan gitlab.com`, after checking it
+4. In Buildkite, add the private key as the secret `GITLAB_MIRROR_SSH_KEY`. In GitHub,
+   set the repository variables `GITLAB_MIRROR_URL` (for example
+   `git@gitlab.com:GROUP/kindred-coach-v2.git`) and `GITLAB_KNOWN_HOSTS` (the output of `ssh-keyscan gitlab.com`, after checking it
    against the fingerprints GitLab publishes).
 5. Delete the local key files.
 
