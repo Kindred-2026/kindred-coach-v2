@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  dayAskedFor,
   instantOf,
   isClockTime,
   isTimeZone,
@@ -153,5 +154,44 @@ describe("the next time a clock time happens", () => {
       at: utc("2026-11-02T06:30:00"),
       day: "2026-11-02",
     });
+  });
+});
+
+describe("the day a clock time was asked for", () => {
+  it("is the day the clocks show, on ordinary days and across most clock changes", () => {
+    const zone = "America/Toronto";
+    for (const [day, time] of [
+      ["2026-11-27", "08:00"],
+      ["2026-11-27", "23:59"],
+      ["2026-11-28", "00:00"],
+      ["2027-03-14", "02:30"],
+      ["2026-11-01", "01:30"],
+    ] as const) {
+      expect(dayAskedFor(instantOf(day, time, zone), time, zone), `${day} ${time}`).toBe(day);
+    }
+  });
+
+  // West Greenland's missing hour ends at midnight. Skipped where the zone data differs.
+  const NUUK = "America/Nuuk";
+  const pushed = instantOf("2027-03-27", "23:30", NUUK);
+  it.skipIf(wallTime(pushed, NUUK).day !== "2027-03-28")(
+    "is the evening before when a clock change pushes the time past midnight",
+    () => {
+      expect(wallTime(pushed, NUUK)).toEqual({ day: "2027-03-28", time: "00:30" });
+      expect(dayAskedFor(pushed, "23:30", NUUK)).toBe("2027-03-27");
+      expect(nextOccurrence("23:30", NUUK, new Date(pushed.getTime() - 60_000))).toEqual({
+        at: pushed,
+        day: "2027-03-27",
+      });
+      // The next night is its own day.
+      const next = nextOccurrence("23:30", NUUK, pushed);
+      expect(next.day).toBe("2027-03-28");
+      expect(dayAskedFor(next.at, "23:30", NUUK)).toBe("2027-03-28");
+    },
+  );
+
+  it("falls back to the day the clocks show for a time that never matched", () => {
+    const at = new Date("2026-11-27T13:07:00Z");
+    expect(dayAskedFor(at, "08:00", "America/Toronto")).toBe("2026-11-27");
   });
 });

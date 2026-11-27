@@ -14,8 +14,6 @@ import { mainButton } from "../components/entry.tsx";
  * acts only when the button is pressed.
  */
 
-/** What a link of ours carries. The server turns anything else away, so it is not sent. */
-
 export function StopReminders() {
   const [params] = useSearchParams();
   const token = params.get("t") ?? "";
@@ -40,7 +38,15 @@ export function StopReminders() {
       <div className="mt-8">
         {stop.isSuccess ? (
           <div role="status">
-            <h1 className="text-2xl font-semibold">Email reminders are off.</h1>
+            {/* The button that was pressed is gone. Focus moves here, so a keyboard is
+                not left nowhere and a screen reader reads the result. */}
+            <h1
+              tabIndex={-1}
+              ref={(heading) => heading?.focus()}
+              className="text-2xl font-semibold outline-none"
+            >
+              Email reminders are off.
+            </h1>
             <p className="mt-2 text-stone-600 dark:text-stone-400">
               To switch them back on, sign in and open Reminders, on the Account page.
             </p>

@@ -171,7 +171,9 @@ the only route today. Reminders by text message are planned and not built.
   twice, or not at all:
   1. **Plan.** Each reminder whose time has come gets a delivery row, if the person has
      email on, and its next time is moved to the next one still to come, in one
-     transaction. After a long stoppage the days in between are not replayed.
+     transaction. After a long stoppage the days in between are not replayed. If this
+     step fails, the reminders already waiting are still delivered in that run, and the
+     run is then reported as failed.
   2. **Give up on late ones.** A delivery still waiting an hour after its time is marked
      missed (`REMINDER_GRACE_MINUTES`). A reminder for 08:00 is no use at noon.
   3. **Deliver.** Each row is marked as being sent, and only then handed to the sender.
@@ -185,15 +187,24 @@ the only route today. Reminders by text message are planned and not built.
   at a time. A run sends at most 500 messages and takes no new work after four minutes,
   so that it has ended before the next one begins. The next run carries on.
 - **Nothing is sent that is no longer wanted.** Just before each send the job reads the
-  person's row again. Nothing is sent if that day's check-in is already done, if they
-  switched email off, if they have no confirmed address, or if they have withdrawn their
-  agreement to the terms. The row is marked skipped, with the reason.
+  person's rows again. Nothing is sent if that day's check-in is already done, if they
+  switched that reminder off, if they switched email off, if they have no confirmed
+  address, or if they have withdrawn their agreement to the terms. The row is marked
+  skipped, with the reason. Saving a new time for a reminder, switching it off, or moving
+  the reminders to another time zone also removes any delivery of it that is still
+  waiting to be sent, so nothing goes out for the old time.
+- **Saving the settings does not lose a reminder that has just come due.** A save works
+  out a reminder's next due moment again only when that reminder's time, its on/off
+  switch or the time zone changed. Otherwise the moment already stored is kept, so one
+  that is waiting for the job's next run is still sent.
 - **This is the one place the server uses a stored time zone.** A check-in takes its day
   from the person's device (see above), but no device is present when a reminder is
-  sent. The zone is taken from the device each time the settings are saved, so someone
-  who travels is reminded by the old zone's clock until they save again. The day a
-  reminder is for is the calendar day in that zone at the moment it came due, and that
-  is the day whose check-in is looked for. Clock changes are handled in
+  sent. The zone is the device's the first time reminders are saved. After that it
+  changes only when the person chooses, on the Reminders page, to move their reminders
+  to the zone their device is now in; until then someone who travels is reminded by the
+  old zone's clock. A reminder belongs to the calendar day in that zone that it was
+  asked for, even when a clock change pushes its moment past midnight, and that is the
+  day whose check-in is looked for. Clock changes are handled in
   `src/shared/zone-time.ts`: a time inside the hour that does not exist when the clocks
   go forward moves the same number of minutes past the jump, and a time inside the hour
   that happens twice when they go back is used the first time only. A zone's rules come
@@ -205,24 +216,34 @@ the only route today. Reminders by text message are planned and not built.
   which asks, and acts only when its button is pressed. The link in the words of the
   email goes to that page too. The value in the link can do one thing, switch email
   reminders off for the person it was sent to, and it stays the same for as long as
-  their settings exist, so a link in an old email still works. It is left out of the
-  data export. Because mail programs call it from outside, `/api/reminders/stop` is let
-  past the check that writes come from our own pages; no other reminder address is.
+  their settings exist, so a link in an old email still works. It is 64 hexadecimal
+  characters, and it is left out of the data export. The page `/stop-reminders` sends
+  its request without a `Referer` header, so its own address, which contains the value,
+  is not passed along. Because mail programs call it from outside, `/api/reminders/stop`
+  is let past the check that writes come from our own pages; no other reminder address
+  is.
 - **The sender's errors are sorted by their code** (`src/worker/reminders/email.ts`).
   Cloudflare answers a refused send with a code, and each code means one of four things:
-  - **Not now** (a rate limit, a fault on its side): the delivery goes back to waiting
-    and a later run tries again, up to three tries in all (`MAX_REMINDER_ATTEMPTS`) and
-    never past the hour in step 2.
+  - **Not now** (a rate limit): the delivery goes back to waiting and a later run tries
+    again, up to three tries in all (`MAX_REMINDER_ATTEMPTS`) and never past the hour in
+    step 2.
   - **No**: the delivery is marked failed and is not tried again. A code the app does
-    not know is treated this way.
-  - **This address cannot be delivered to** (it is on Cloudflare's list of addresses
-    that bounced or complained): email reminders are switched off for that person, and
-    the Reminders page says why. Writing to it every day would only harm the standing of
-    the address we send from.
-  - **Stop the run** (the daily limit is reached, or sending is not set up properly):
-    the rest of the run would fail the same way, so it ends there and logs
-    `reminders.email_refused`. What is left waits for the next run, and is given up on
-    if that goes on past the hour.
+    not know is treated this way. So is a fault on Cloudflare's side, because Cloudflare
+    does not say whether the message went before the fault.
+  - **This address cannot be delivered to** (it is on Cloudflare's list of addresses it
+    will not write to): email reminders are switched off for that person, and the
+    Reminders page says why. Writing to it every day would only harm the standing of
+    the address we send from. Cloudflare keeps an address on that list for a day after
+    a temporary failure such as a full mailbox, for a week after most refusals, and with
+    no end date when the mailbox does not exist or after a complaint. A one-day entry
+    has the same effect as the others: email reminders stay off until the person
+    switches them back on.
+  - **Stop the run** (the daily limit is reached, or sending is not ready or not set up
+    properly): the rest of the run would fail the same way, so it ends there and logs
+    `reminders.email_refused`. The reminders still waiting are kept for the next run,
+    and each is given up on as missed once it is more than an hour late. After the
+    daily limit, or when sending is not ready, the reminder in hand goes back to
+    waiting too, without using up one of its three tries.
 
   Only the code is read. The message beside it can name the address, so it is never
   read or logged.
@@ -241,8 +262,10 @@ pnpm dev                      # http://localhost:5173
 ```
 
 To try reminders, also set `EMAIL_FROM` and `POSTAL_ADDRESS` in `apps/app/.dev.vars`.
-`pnpm dev` then pretends to send: each message is printed in the terminal and nothing
-leaves your machine. The reminder job does not run by itself locally. Set a reminder for
+`pnpm dev` then pretends to send, and nothing leaves your machine. For each message the
+terminal shows who it is from and to, its subject, and the paths of two files that hold
+its text and its HTML; the links, including the one that stops the emails, are in those
+files. The reminder job does not run by itself locally. Set a reminder for
 a minute or two from now, wait for that time to pass, then open
 `http://localhost:5173/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*` to run it. The same
 address with any other `cron` value runs the hourly housekeeping.
@@ -290,9 +313,15 @@ These exist because the first version broke each of them.
   when storing the crisis message fails, the failure is logged and the request goes on
   to answer normally. That is deliberate. A failure to store a crisis message must not
   go unseen. Conversation ids are left out of the logged path. Reminders keep the same
-  rule: a log line may hold a delivery id, a reason code or the sender's error code,
-  never an email address, an unsubscribe link or the text of the sender's error, which
-  can name the address.
+  rule: a log line of ours may hold a delivery id, a reason code or the sender's error
+  code, never an email address, the value in an unsubscribe link or the text of the
+  sender's error, which can name the address. Cloudflare's own request log is not ours
+  to write: it records the address of every request, and the address of an unsubscribe
+  link contains that link's value. The value is 64 hexadecimal characters, a shape
+  Cloudflare's documentation says it hides in the addresses it records. Cloudflare calls
+  that rule a best guess, and it has not been checked on the live app, so do not count
+  on the value being absent. Someone who read it there could switch that person's email
+  reminders off and do nothing else.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
   (a daily limit today, a paywall later) may run before the safety check. The coach
   model is never asked to reply while any message in the conversation is still waiting
@@ -324,7 +353,8 @@ These exist because the first version broke each of them.
 - **Nothing is collected before agreement.** A new account sees only the agreement
   screen. Every route beyond the bare account uses `requireOnboarded`
   (`src/worker/middleware/require-onboarded.ts`); only reading the profile, agreeing,
-  exporting and deleting work without it.
+  exporting and deleting work without it, and the unsubscribe link in a reminder email,
+  which needs no sign-in.
 - **New personal data means three edits in the same pull request:** the privacy page
   (`src/client/routes/legal.tsx`), `CONSENT_VERSION` in `src/shared/legal.ts` so everyone
   is asked to agree again, and for a new table, `USER_DATA_TABLES` in
@@ -333,7 +363,10 @@ These exist because the first version broke each of them.
 - **Deletion is never quietly skipped.** A person's rows go at once. Work owed at another
   company (today: removing the Auth0 login) is written to `account_deletions` and retried
   every hour until it succeeds. When a new company starts holding personal data, deleting
-  it there becomes another step in `src/worker/account/deletion.ts`.
+  it there becomes another step in `src/worker/account/deletion.ts`. One thing is not
+  cleared today, and the privacy page says so: Cloudflare's log of the emails it sent
+  and its list of addresses it will not write to keep a person's address after their
+  account is deleted.
 - **An error is shown as an error.** A failed request never renders as an empty page.
 - **One error shape:** `{ "error": { "code": "...", "message": "..." } }`.
 
@@ -423,7 +456,11 @@ Sends the reminder emails. Cloudflare still calls it a beta.
    added for you; the domain must use Cloudflare DNS.
 3. In that domain's **Settings**, turn off **Enable email preview**. Left on, Cloudflare
    stores a full copy of every email sent for about 7 days, which the privacy policy
-   does not tell people about.
+   does not tell people about. On the same page, leave **Drop suppressed recipients**
+   switched off, as it comes. The app relies on Cloudflare refusing a send to an address
+   on its list: that refusal is what switches the person's email reminders off and tells
+   them why. With the setting on, such a send is quietly dropped, and the person is
+   never told why nothing arrives.
 4. Set the two values in `apps/app/wrangler.jsonc`: `EMAIL_FROM` (an address on that
    domain) and `POSTAL_ADDRESS` (the business's mailing address on one line, which the
    law requires in every email). Until both are set, email reminders cannot be switched

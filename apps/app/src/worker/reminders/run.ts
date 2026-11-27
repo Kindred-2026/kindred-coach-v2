@@ -16,9 +16,9 @@ import {
   type ReminderKind,
   reminderEmail,
 } from "../../shared/reminders.ts";
-import { nextOccurrence, wallTime } from "../../shared/zone-time.ts";
+import { dayAskedFor, nextOccurrence } from "../../shared/zone-time.ts";
 import type { Bindings } from "../env.ts";
-import { log } from "../log.ts";
+import { describeError, log } from "../log.ts";
 import type { EmailSender, SendResult } from "./email.ts";
 import { emailSetUp } from "./store.ts";
 
@@ -42,6 +42,8 @@ export interface ReminderRun {
   now?: Date;
   /** Sends the email. Null when email has not been set up. */
   email: EmailSender | null;
+  /** How long one message may take, in milliseconds. Tests shorten it. */
+  sendTimeout?: number;
 }
 
 /**
@@ -50,8 +52,9 @@ export interface ReminderRun {
  * It works in three steps, each safe to repeat and safe to run twice at once, because
  * the platform may run a job late, twice, or not at all:
  *
- *  1. Plan. Each reminder whose time has come gets one delivery row per route, and its
- *     next time is moved to tomorrow, in one transaction. The row's unique key is what
+ *  1. Plan. Each reminder whose time has come gets a delivery row if the person has
+ *     email on, and its next time is moved to the next one still to come, in one
+ *     transaction. The row's unique key is what
  *     makes a second reminder for the same day impossible.
  *  2. Give up on what is too late: a reminder for 08:00 is no use at noon.
  *  3. Deliver. Each row is marked as being sent before it is handed over. If the app
@@ -66,7 +69,15 @@ export async function sendDueReminders(
   const now = run.now ?? new Date();
   const counts = { planned: 0, sent: 0, skipped: 0, failed: 0, missed: 0, put_back: 0 };
 
-  counts.planned = await plan(db, now);
+  // If planning fails, what is already waiting is still delivered, and the run is
+  // reported as failed at the end.
+  let planning: unknown = null;
+  try {
+    counts.planned = await plan(db, now);
+  } catch (err) {
+    planning = err;
+    log.error("reminders.plan_failed", describeError(err));
+  }
 
   const tooLate = await db
     .update(reminderDeliveries)
@@ -103,13 +114,17 @@ export async function sendDueReminders(
   // a time. At a few hundred people that is seconds of work.
   for (const { id } of waiting) {
     if (Date.now() - started > RUN_BUDGET) break;
-    const { outcome, halt } = await deliver(db, env, run.email, id, now);
+    const { outcome, halt } = await deliver(db, env, run, id, now);
     if (outcome) counts[outcome] += 1;
     // The sender is refusing everything. What is left waits for the next run, and
     // is given up on if that goes on past the time a reminder is still useful.
     if (halt) break;
   }
 
+  if (planning !== null) {
+    log.info("reminders.after_failed_plan", counts);
+    throw new Error("Planning reminders failed");
+  }
   return counts;
 }
 
@@ -141,7 +156,7 @@ async function plan(db: Db, now: Date): Promise<number> {
         let day: string;
         let nextAt: Date;
         try {
-          day = wallTime(row.dueAt, row.timeZone).day;
+          day = dayAskedFor(row.dueAt, row.at, row.timeZone);
           // From now, not from the time it was due: after a long stoppage this moves
           // straight to the next one still to come, rather than replaying each day.
           nextAt = nextOccurrence(row.at, row.timeZone, now).at;
@@ -182,13 +197,14 @@ async function plan(db: Db, now: Date): Promise<number> {
 type Outcome = "sent" | "skipped" | "failed" | "put_back";
 
 /** Step 3, for one delivery. No outcome when another run took it first. */
-async function deliver(
+export async function deliver(
   db: Db,
   env: Bindings,
-  email: EmailSender | null,
+  run: ReminderRun,
   id: string,
   now: Date,
 ): Promise<{ outcome: Outcome | null; halt?: boolean | undefined }> {
+  const { email } = run;
   const mine = eq(reminderDeliveries.id, id);
   // Marked as being sent before anything is sent. Only one run can win this update.
   const [delivery] = await db
@@ -228,6 +244,11 @@ async function deliver(
   if (!person?.emailOn) return finish("skipped", "channel_off");
   // Someone who has withdrawn their agreement to the terms hears nothing more from us.
   if (person.consentVersion === null) return finish("skipped", "not_agreed");
+  const [reminder] = await db
+    .select({ on: reminders.on })
+    .from(reminders)
+    .where(and(eq(reminders.userId, delivery.userId), eq(reminders.kind, delivery.kind)));
+  if (!reminder?.on) return finish("skipped", "reminder_off");
   if (!person.email || !person.emailVerified) return finish("skipped", "no_address");
   const kind = delivery.kind as ReminderKind;
   if (await alreadyDone(db, delivery.userId, kind, delivery.day)) {
@@ -260,7 +281,8 @@ async function deliver(
       // gone, so it is not tried again.
       .catch(() => unknown),
     new Promise<SendResult>((resolve) => {
-      giveUp = setTimeout(() => resolve({ ...unknown, code: "no_answer" }), SEND_TIMEOUT);
+      const patience = run.sendTimeout ?? SEND_TIMEOUT;
+      giveUp = setTimeout(() => resolve({ ...unknown, code: "no_answer" }), patience);
     }),
   ]);
   clearTimeout(giveUp);
@@ -276,7 +298,9 @@ async function deliver(
       .where(eq(reminderSettings.userId, delivery.userId));
     return finish("failed", "undeliverable");
   }
-  if (result.again && delivery.attempts < MAX_REMINDER_ATTEMPTS) {
+  // A refusal of everything is not this reminder's failure: it waits, without using
+  // up its tries, until the sender takes mail again or the reminder is too late.
+  if (result.again && (result.halt || delivery.attempts < MAX_REMINDER_ATTEMPTS)) {
     return finish("queued", result.code, result.halt);
   }
   return finish("failed", result.code, result.halt);

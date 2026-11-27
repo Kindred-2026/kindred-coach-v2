@@ -9,6 +9,8 @@ SESSION_SECRET=
 # From the Claude Console. Use a key from a development workspace with a low spend limit.
 ANTHROPIC_API_KEY=
 # Reminder emails. Leave both out and email reminders simply cannot be switched on.
-# With both set, `pnpm dev` pretends to send: the message is printed, nothing leaves.
+# With both set, `pnpm dev` pretends to send and nothing leaves your machine. The
+# terminal shows who each message is from and to, its subject, and the paths of two
+# files holding its text and its HTML. The links are in those files.
 EMAIL_FROM=
 POSTAL_ADDRESS=

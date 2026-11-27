@@ -1,5 +1,5 @@
-import { type Db, reminderSettings, reminders, type User } from "@kindred/db";
-import { eq, sql } from "drizzle-orm";
+import { type Db, reminderDeliveries, reminderSettings, reminders, type User } from "@kindred/db";
+import { and, eq, sql } from "drizzle-orm";
 import {
   DEFAULT_REMINDER_TIMES,
   EMAIL_AGREEMENT_VERSION,
@@ -77,13 +77,10 @@ export interface SettingsToSave {
 /** Why settings were not saved. */
 export type SettingsProblem = "agreement_needed" | "email_unavailable";
 
-/** 32 random bytes, written so they can sit in a link. */
+/** 32 random bytes, written as 64 letters and digits so they can sit in a link. */
 function newStopToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -102,12 +99,17 @@ export async function saveSettings(
 ): Promise<ReminderSettings | SettingsProblem> {
   const problem = await db.transaction(async (tx): Promise<SettingsProblem | null> => {
     // The person's own row, locked, so two saves at once cannot both think they are
-    // the first to switch email on.
-    await tx.execute(sql`select 1 from users where id = ${user.id} for update`);
+    // the first to switch email on. This kind of lock still lets the reminder job
+    // add its delivery rows for the person, so the two never wait on each other.
+    await tx.execute(sql`select 1 from users where id = ${user.id} for no key update`);
+    // Locked as well: the link in an email switches email off in this row without
+    // going through the lock above, and must not be overwritten by a save that read
+    // the row just before.
     const [existing] = await tx
       .select()
       .from(reminderSettings)
-      .where(eq(reminderSettings.userId, user.id));
+      .where(eq(reminderSettings.userId, user.id))
+      .for("update");
 
     const switchingOn = input.email.on && !(existing?.emailOn ?? false);
     if (switchingOn) {
@@ -136,8 +138,19 @@ export async function saveSettings(
         .values({ userId: user.id, stopToken: newStopToken(), ...settings });
     }
 
+    const before = await tx
+      .select()
+      .from(reminders)
+      .where(eq(reminders.userId, user.id))
+      .for("update");
     for (const kind of REMINDER_KINDS) {
       const { on, at } = input[kind];
+      const was = before.find((row) => row.kind === kind);
+      // Left exactly as it was: its next time stands. Working it out again from now
+      // would skip one that has just come due and is waiting for the job's next run.
+      if (was && was.on === on && was.at === at && existing?.timeZone === input.timeZone) {
+        continue;
+      }
       const time = { at, on, nextAt: on ? nextOccurrence(at, input.timeZone, now).at : null };
       await tx
         .insert(reminders)
@@ -146,6 +159,17 @@ export async function saveSettings(
           target: [reminders.userId, reminders.kind],
           set: { ...time, updatedAt: now },
         });
+      // One still waiting to be sent was for the old time, or for a reminder that is
+      // now off. Removing it also leaves the day free for one at the new time.
+      await tx
+        .delete(reminderDeliveries)
+        .where(
+          and(
+            eq(reminderDeliveries.userId, user.id),
+            eq(reminderDeliveries.kind, kind),
+            eq(reminderDeliveries.status, "queued"),
+          ),
+        );
     }
     return null;
   });

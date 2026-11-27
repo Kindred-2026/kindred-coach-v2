@@ -49,11 +49,12 @@ export function Privacy() {
           </li>
           <li>
             If you set reminders: the time you chose for each, whether each is on, and the time zone
-            those times are in, which is taken from your device when you save them. Whether email
-            reminders are on, when you switched them on and which wording you agreed to then, and
-            whether they were stopped by the link in an email or because your address could not be
-            delivered to. A record of each reminder: which kind it was, which day it was for,
-            whether it was sent, skipped, failed or missed, and a short code for the reason.
+            those times are in, which is taken from your device when you first save them, or when
+            you choose to move them to where your device is. Whether email reminders are on, when
+            you switched them on and which wording you agreed to then, and whether they were stopped
+            by the link in an email or because your address could not be delivered to. A record of
+            each reminder: which kind it was, which day it was for, whether it was sent, skipped,
+            failed or missed, and a short code for the reason.
           </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
@@ -95,7 +96,8 @@ export function Privacy() {
         </p>
         <p>
           If email cannot be delivered to your address, email reminders are switched off
-          automatically, and the Reminders page says so.
+          automatically, and the Reminders page says so. They stay off until you switch them back
+          on, even when the cause was a passing one such as a full mailbox.
         </p>
         <p>
           Your check-ins are not sent to any AI model, and the coach cannot see them. They are
@@ -149,7 +151,9 @@ export function Privacy() {
             treat it as the United States, and possibly other countries. Cloudflare keeps a log of
             the emails it has sent for up to about 30 days. It also keeps a list of addresses that
             email could not be delivered to, or that complained about an email, so that it does not
-            write to them again. We do not know how long an address stays on that list.
+            write to them again. An address stays on that list for a day after a temporary failure
+            such as a full mailbox, for a week after most refusals, and with no end date when the
+            mailbox does not exist or after a complaint.
           </li>
         </ul>
         <p>

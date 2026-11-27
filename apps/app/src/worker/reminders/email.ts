@@ -51,7 +51,9 @@ const never = (code: string, halt = false): Refusal => ({ code, again: false, go
 /** What each of Cloudflare's error codes means for a reminder. Anything else is `refused`. */
 const REFUSALS: Record<string, Refusal> = {
   E_RATE_LIMIT_EXCEEDED: later("rate_limited"),
-  E_INTERNAL_SERVER_ERROR: later("sender_error"),
+  // A fault on the sender's side. It does not say whether the message went before
+  // the fault, so it is treated as "may have gone" and not tried again.
+  E_INTERNAL_SERVER_ERROR: never("sender_error"),
   // The whole account, not this message: nothing more will go until it clears.
   E_DAILY_LIMIT_EXCEEDED: later("daily_limit", true),
   E_EMAIL_SENDING_NOT_READY: later("sender_not_ready", true),

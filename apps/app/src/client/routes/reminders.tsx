@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   EMAIL_AGREEMENT_VERSION,
@@ -11,7 +11,7 @@ import {
   type ReminderSettings,
   type ReminderTime,
 } from "../../shared/reminders.ts";
-import { isClockTime } from "../../shared/zone-time.ts";
+import { isClockTime, isTimeZone } from "../../shared/zone-time.ts";
 import { ApiError, fetchReminders, type Reminders as Loaded, saveReminders } from "../api.ts";
 import {
   Loading,
@@ -77,8 +77,14 @@ export function Reminders() {
   );
 }
 
-/** The zone this device keeps its clock in. "UTC" is for a browser that cannot say. */
-const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/**
+ * The zone this device keeps its clock in. "UTC" is for a browser that cannot say, or
+ * that gives a name the server would not know: a save with it could never succeed.
+ */
+function deviceZone(): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return zone && isTimeZone(zone) ? zone : "UTC";
+}
 
 /** "Toronto time": a zone by the place it is named for. */
 function placeTime(zone: string): string {
@@ -128,6 +134,11 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   /** Why pressing Save sent nothing. */
   const [refused, setRefused] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // The wording this page shows is older than the one the server asks people to agree to.
+  const [wordingChanged, setWordingChanged] = useState(false);
+  // One press, one save: a second press can land before the page has drawn Save as busy.
+  const saving = useRef(false);
+  const zoneLines = useRef<HTMLDivElement>(null);
 
   // Where reminders can be emailed, and the mailing address the agreement must show.
   const sendTo =
@@ -150,13 +161,23 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
       setAgreed(false);
       setSaved(true);
     },
-    // The server refused because it holds something this page did not know: email was
-    // switched off by a link meanwhile, say. Read the settings again, so that the page
-    // shows it and asks for whatever is now needed.
-    onError: (error) =>
-      error instanceof ApiError && error.status === 409
-        ? queryClient.invalidateQueries({ queryKey: remindersKey })
-        : undefined,
+    onError: (error, sent) => {
+      if (!(error instanceof ApiError) || error.status !== 409) return;
+      // Agreement was sent and still refused: the wording has changed since this page
+      // was loaded. Only a reload brings the new wording, so the tick is taken back.
+      if (error.code === "agreement_needed" && sent.email.agreedTo !== undefined) {
+        setAgreed(false);
+        setWordingChanged(true);
+        return;
+      }
+      // Otherwise the server holds something this page did not know: email was switched
+      // off by a link meanwhile, say. Read the settings again, so that the page shows
+      // it and asks for whatever is now needed.
+      return queryClient.invalidateQueries({ queryKey: remindersKey });
+    },
+    onSettled: () => {
+      saving.current = false;
+    },
   });
 
   const changed = () => {
@@ -170,6 +191,9 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
   const chooseZone = (next: string) => {
     setZone(next);
     changed();
+    // The button just pressed is about to go. Focus moves to the lines that changed,
+    // so a keyboard is not left nowhere and a screen reader reads the new zone.
+    zoneLines.current?.focus();
   };
 
   const refuse = (why: string) => {
@@ -187,7 +211,7 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending) return;
+        if (saving.current) return;
         setSaved(false);
         const noTime = REMINDER_KINDS.find(
           (kind) => times[kind].on && !isClockTime(times[kind].at),
@@ -205,6 +229,7 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
           return;
         }
         setRefused(null);
+        saving.current = true;
         // A reminder that is off, with its time box emptied, keeps the time it had.
         const time = (kind: ReminderKind): ReminderTime => ({
           on: times[kind].on,
@@ -234,7 +259,12 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
             ))}
           </div>
 
-          <div className="mt-3 text-sm text-stone-600 dark:text-stone-400">
+          <div
+            ref={zoneLines}
+            tabIndex={-1}
+            role="status"
+            className="mt-3 text-sm text-stone-600 outline-none dark:text-stone-400"
+          >
             <p>
               Times are in {zoneName(zone)}
               {settings.timeZone === null && ", the time zone of this device"}.
@@ -349,10 +379,19 @@ function ReminderForm({ loaded }: { loaded: Loaded }) {
           {refused}
         </p>
       )}
-      {save.isError && (
-        <div className="mt-3">
-          <SaveProblem error={save.error} />
-        </div>
+      {wordingChanged ? (
+        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
+          The wording for email reminders has changed, so nothing was saved. Reload to read it.{" "}
+          <button type="button" className="underline" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </p>
+      ) : (
+        save.isError && (
+          <div className="mt-3">
+            <SaveProblem error={save.error} />
+          </div>
+        )
       )}
     </form>
   );

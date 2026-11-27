@@ -21,7 +21,8 @@ const smallBody = bodyLimit({
 const time = z.object({ on: z.boolean(), at: z.string().refine(isClockTime) });
 
 const settingsToSave = z.object({
-  // The zone of the device the person is holding as they save.
+  // The zone the times are in: the device's at first, afterwards the one the person
+  // chose to keep or move to.
   timeZone: z.string().max(64).refine(isTimeZone),
   morning: time,
   evening: time,

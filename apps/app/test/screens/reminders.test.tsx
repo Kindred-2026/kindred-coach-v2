@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Reminders as Loaded, Profile } from "../../src/client/api.ts";
@@ -82,6 +82,8 @@ let server: {
 let sent: { method: string; path: string; body: unknown }[];
 /** Every address that was only read. */
 let read: string[];
+/** What each changing request told the browser to say about the page it came from. */
+let referrers: (string | undefined)[];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -102,6 +104,7 @@ beforeEach(() => {
   };
   sent = [];
   read = [];
+  referrers = [];
   deviceIn(TORONTO);
   const real = Intl.DateTimeFormat.prototype.resolvedOptions;
   vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (
@@ -123,6 +126,7 @@ beforeEach(() => {
     }
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     sent.push({ method, path, body });
+    referrers.push(init?.referrerPolicy);
     if (server.hold) await server.hold;
     if (server.writes === "unreachable") throw new TypeError("Failed to fetch");
     if (server.writes !== 200) return json({ error: server.writeError }, server.writes);
@@ -865,5 +869,92 @@ describe("the page a 'stop these emails' link opens", () => {
     expect(screen.queryByText("This link is not one of ours")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy());
     expect(sent).toEqual([STOP]);
+  });
+});
+
+describe("what an independent review found in the reminder screens", () => {
+  it("sends one save when Save is pressed twice before the page has drawn it as busy", async () => {
+    let letGo: () => void = () => undefined;
+    server.hold = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    open("/reminders");
+    fireEvent.click(await screen.findByLabelText(MORNING));
+    // Two presses with nothing in between: the page gets no chance to draw the
+    // button as busy, which is what a fast double tap does on a slow phone.
+    const form = screen.getByRole("button", { name: "Save" }).closest("form");
+    if (!form) throw new Error("expected the form");
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    letGo();
+    await screen.findByText("Saved.");
+    expect(sent).toHaveLength(1);
+
+    // And the guard lets go afterwards: a later save still goes.
+    setTime(MORNING, "09:15");
+    save();
+    await waitFor(() => expect(sent).toHaveLength(2));
+  });
+
+  it("asks for a reload, and takes the tick back, when the wording has changed since the page loaded", async () => {
+    server.reminders = EMAIL_OFF;
+    server.writes = 409;
+    server.writeError = {
+      code: "agreement_needed",
+      message: "Read how email reminders work and agree before switching them on.",
+    };
+    open("/reminders");
+    fireEvent.click(await screen.findByLabelText(EMAIL_ME));
+    fireEvent.click(field(AGREE));
+    save();
+
+    const alert = await screen.findByText(/The wording for email reminders has changed/);
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    // The old wording is no longer shown as agreed to, and the server's own message,
+    // which would send the person round in a circle, is not shown.
+    expect(field(AGREE).checked).toBe(false);
+    expect(screen.queryByText(server.writeError.message)).toBeNull();
+    expect(onlyEmail()).toEqual({ on: true, agreedTo: EMAIL_AGREEMENT_VERSION });
+  });
+
+  it("uses UTC when the device gives a time zone nobody knows", async () => {
+    deviceIn("Mars/Olympus_Mons");
+    open("/reminders");
+    fireEvent.click(await screen.findByLabelText(MORNING));
+    expect(screen.getByText(/Times are in UTC time/)).toBeTruthy();
+    save();
+    await screen.findByText("Saved.");
+    expect(onlySave()).toMatchObject({ timeZone: "UTC" });
+  });
+
+  it("keeps the keyboard somewhere, and says the new zone aloud, when the zone is switched", async () => {
+    server.reminders = BY_EMAIL;
+    deviceIn(EDMONTON);
+    open("/reminders");
+    await screen.findByLabelText(MORNING);
+    press("Switch to Edmonton time");
+
+    const lines = screen.getByText("Times are in Edmonton time (America/Edmonton).").parentElement;
+    expect(lines?.getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(lines);
+  });
+
+  it("moves to the result, and says it aloud, once reminder emails are stopped", async () => {
+    open(`/stop-reminders?t=${TOKEN}`);
+    press("Stop reminder emails");
+    const done = await screen.findByRole("heading", { name: "Email reminders are off." });
+    expect(document.activeElement).toBe(done);
+    expect(done.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("stops reminder emails without telling the server's logs which page asked", async () => {
+    open(`/stop-reminders?t=${TOKEN}`);
+    press("Stop reminder emails");
+    await screen.findByRole("heading", { name: "Email reminders are off." });
+    expect(sent).toHaveLength(1);
+    expect(referrers).toEqual(["no-referrer"]);
   });
 });

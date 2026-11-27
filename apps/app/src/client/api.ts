@@ -300,6 +300,11 @@ export async function saveReminders(settings: {
  * scanners open every link in a message, and opening one must change nothing.
  */
 export async function stopReminderEmails(token: string): Promise<void> {
-  const res = await api.api.reminders.stop.$post({ query: { t: token } });
+  // Sent without saying which page it came from: that page's address holds the value
+  // from the link, and a request's Referer is written into the hosting company's logs.
+  const res = await api.api.reminders.stop.$post(
+    { query: { t: token } },
+    { init: { referrerPolicy: "no-referrer" } },
+  );
   if (res.status !== 200) throw await toApiError(res);
 }

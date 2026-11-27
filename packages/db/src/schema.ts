@@ -339,9 +339,10 @@ export const reminderSettings = pgTable(
     userId: uuid("user_id")
       .primaryKey()
       .references(() => users.id, { onDelete: "cascade" }),
-    // The IANA zone the reminder times are in, taken from the person's device when
-    // they saved. Reminders are the one thing the server times by a stored zone,
-    // because no device is present when they are sent.
+    // The IANA zone the reminder times are in: the zone of the person's device the
+    // first time they saved, changed afterwards only when they choose to move their
+    // reminders to the zone their device is now in. Reminders are the one thing the
+    // server times by a stored zone, because no device is present when they are sent.
     timeZone: text("time_zone").notNull(),
     emailOn: boolean("email_on").notNull().default(false),
     // When they last switched email reminders on, and which wording they agreed to.
@@ -351,8 +352,8 @@ export const reminderSettings = pgTable(
     // Set when email reminders were switched off other than on the settings page:
     // by the link in an email, or by us because the address could not be delivered to.
     emailStopped: text("email_stopped"),
-    // The unguessable value in each email's unsubscribe link. Not a password: it can
-    // only switch email reminders off.
+    // The unguessable value in each email's unsubscribe link: 64 hexadecimal
+    // characters. Not a password: it can only switch email reminders off.
     stopToken: text("stop_token").notNull().unique(),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
@@ -403,12 +404,15 @@ export const reminders = pgTable(
 /**
  * Every reminder the app decided to send, and what became of it. A row is written
  * before anything is sent, so the same reminder is never sent twice, and each row is
- * kept for a while so a person can see what they were sent.
+ * kept for a while so a person can see what they were sent. The one exception: a row
+ * still waiting is removed when the person changes that reminder's time or switches it
+ * off, so nothing goes out for the old time.
  *
  * `status`: `queued` (waiting to be sent), `sending` (handed to the sender; if the app
- * stopped at that moment it stays here and is never sent again), `sent`, `skipped`
- * (not needed, for example the check-in was already done), `failed` and `missed`
- * (not sent in time). `reason` is a short code, never text from a person or a provider.
+ * stopped at that moment it is written off as failed 15 minutes later and never sent
+ * again), `sent`, `skipped` (not needed, for example the check-in was already done),
+ * `failed` and `missed` (not sent in time). `reason` is a short code, never text from
+ * a person or a provider.
  */
 export const reminderDeliveries = pgTable(
   "reminder_deliveries",

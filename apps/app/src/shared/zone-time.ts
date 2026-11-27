@@ -24,6 +24,9 @@ function formatterFor(zone: string): Intl.DateTimeFormat {
       minute: "2-digit",
       second: "2-digit",
     });
+    // Bounded: a zone can be spelled in any mix of capitals, and each spelling is a
+    // new entry. Few real zones are in use at once, so starting again costs nothing.
+    if (formatters.size >= 200) formatters.clear();
     formatters.set(zone, formatter);
   }
   return formatter;
@@ -100,16 +103,33 @@ function offsetAt(moment: number, zone: string): number {
 
 /**
  * The first time the clocks in `zone` read `time` strictly after `after`, and the
- * calendar day there that it falls on.
+ * calendar day there that it was asked for (see `dayAskedFor`).
  */
 export function nextOccurrence(time: string, zone: string, after: Date): { at: Date; day: string } {
-  let day = wallTime(after, zone).day;
-  // Today, or tomorrow if today's has passed. A third try covers a zone that skips a
-  // whole calendar day, which has happened when a country crossed the date line.
-  for (let tries = 0; tries < 3; tries++) {
+  // Yesterday first: where a clock change pushes a late-night time past midnight,
+  // yesterday's can still be to come. Then today, or tomorrow if today's has passed.
+  // One more try covers a zone that skips a whole calendar day, which has happened
+  // when a country crossed the date line.
+  let day = addDays(wallTime(after, zone).day, -1);
+  for (let tries = 0; tries < 4; tries++) {
     const at = instantOf(day, time, zone);
-    if (at.getTime() > after.getTime()) return { at, day: wallTime(at, zone).day };
+    if (at.getTime() > after.getTime()) return { at, day };
     day = addDays(day, 1);
   }
   throw new Error("No next occurrence found");
+}
+
+/**
+ * The calendar day a clock time was asked for, given the moment it came to.
+ *
+ * Nearly always the day the clocks show at that moment. The exception is a zone whose
+ * missing hour ends at midnight: 23:30 on the night the clocks go forward happens at
+ * 00:30 the next morning, and still belongs to the evening it was meant for.
+ */
+export function dayAskedFor(at: Date, time: string, zone: string): string {
+  const shown = wallTime(at, zone).day;
+  for (const day of [shown, addDays(shown, -1)]) {
+    if (instantOf(day, time, zone).getTime() === at.getTime()) return day;
+  }
+  return shown;
 }

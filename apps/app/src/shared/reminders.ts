@@ -1,3 +1,5 @@
+import { PRIVACY_CONTACT_EMAIL } from "./legal.ts";
+
 /**
  * Reminders: a nudge at a time the person chose, on days the check-in is not yet done.
  *
@@ -41,11 +43,11 @@ export const SENDER_NAME = "Kindred Coach";
  */
 export function emailAgreement(address: string, postalAddress: string): string[] {
   return [
-    `${SENDER_NAME} will email ${address} at the times you choose, on days you have not yet done that check-in.`,
+    `${SENDER_NAME} will email the address on your account, currently ${address}, at the times you choose, on days you have not yet done that check-in.`,
     "Each email says only that a check-in is ready. It never includes anything you wrote.",
     `Anyone who can see your inbox, or its notifications, will see that you use ${SENDER_NAME}.`,
     "You can stop them at any time: switch this off here, or use the link in any reminder.",
-    `Sent by ${SENDER_NAME}, ${postalAddress}.`,
+    `Sent by ${SENDER_NAME}, ${postalAddress}. Contact: ${PRIVACY_CONTACT_EMAIL}`,
   ];
 }
 

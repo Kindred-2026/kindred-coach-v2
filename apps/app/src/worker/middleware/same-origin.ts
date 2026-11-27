@@ -10,8 +10,11 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * prove it came from this app's own pages: browsers set `Origin` (and `Sec-Fetch-Site`)
  * themselves and page scripts cannot forge them.
  *
- * `exempt` lists paths called by servers rather than browsers; they authenticate
- * another way (a signed token in the body).
+ * `exempt` lists paths that are called from outside this app's own pages, so they
+ * cannot carry its `Origin`. Each proves itself another way: Auth0's sign-out notice
+ * by a signed token in its body, and the stop link in a reminder email by the
+ * unguessable value in its address, which can only switch email reminders off. That
+ * second path is called by mail programs and by the page that asks "stop these emails?".
  */
 export function sameOriginOnly(exempt: readonly string[] = []) {
   return createMiddleware<AppEnv>(async (c, next) => {

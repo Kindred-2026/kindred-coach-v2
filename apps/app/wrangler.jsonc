@@ -48,7 +48,10 @@
   // are matched in src/worker/scheduled.ts; a test fails if they drift apart.
   "triggers": { "crons": ["*/5 * * * *", "17 * * * *"] },
 
-  // Logs hold ids and codes only; see src/worker/log.ts.
+  // The app's own log lines hold ids and codes only; see src/worker/log.ts. Cloudflare
+  // also records each request with its address, and the address of a reminder's stop
+  // link contains that link's value, which can only switch email reminders off (see
+  // "Logs carry ids and codes only" in the README).
   "observability": { "enabled": true },
   "upload_source_maps": true
 }

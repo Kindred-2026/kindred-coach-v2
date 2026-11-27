@@ -21,7 +21,9 @@ import {
   reminderEmail,
   SENDER_NAME,
 } from "../src/shared/reminders.ts";
-import { nextOccurrence, wallTime } from "../src/shared/zone-time.ts";
+import { instantOf, nextOccurrence, wallTime } from "../src/shared/zone-time.ts";
+import type { EmailSender } from "../src/worker/reminders/email.ts";
+import { deliver, sendDueReminders } from "../src/worker/reminders/run.ts";
 import { HOUSEKEEPING_CRON, REMINDERS_CRON, runScheduled } from "../src/worker/scheduled.ts";
 import type { FakeIdentity } from "./fake-auth0.ts";
 import {
@@ -189,6 +191,55 @@ describe("reminder settings", () => {
     expect(wallTime(due, "America/St_Johns").time).toBe("07:30");
     await save(alex, { ...MORNING_BY_EMAIL, morning: { on: true, at: "12:00" } });
     expect(wallTime(await dueAt(), ZONE).time).toBe("12:00");
+  });
+
+  it("leave alone a reminder that was not changed, even one that has just come due", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    // Due two minutes ago, and the job has not run yet.
+    const due = new Date(Date.now() - 2 * MINUTE);
+    await h.db.update(reminders).set({ nextAt: due }).where(eq(reminders.kind, "morning"));
+
+    // Saving the page again, and switching the other reminder on, must not skip it.
+    await save(alex, { ...MORNING_BY_EMAIL, email: { on: true } });
+    await save(alex, { ...MORNING_BY_EMAIL, evening: { on: true, at: "21:00" } });
+    expect(await dueAt()).toEqual(due);
+
+    await runAt(new Date());
+    expect(h.email.sent.map((m) => m.subject)).toEqual(["Your morning check-in"]);
+  });
+
+  it("drop a reminder still waiting to go when its time is changed or it is switched off", async () => {
+    for (const change of [
+      { ...MORNING_BY_EMAIL, morning: { on: true, at: "07:45" } },
+      { ...MORNING_BY_EMAIL, morning: { on: false, at: "07:30" } },
+      { ...MORNING_BY_EMAIL, timeZone: "America/St_Johns" },
+    ]) {
+      await h.reset();
+      const alex = await signedIn();
+      await save(alex);
+      const due = await dueAt();
+      // Planned, refused for now, and so waiting for the next run.
+      h.email.state.failures.push("E_RATE_LIMIT_EXCEEDED");
+      await runAt(after(due, 1));
+      expect(await deliveries()).toMatchObject([{ status: "queued" }]);
+
+      await save(alex, { ...change, email: { on: true } });
+      expect(await deliveries()).toHaveLength(0);
+      await runAt(after(due, 6));
+      expect(h.email.sent, JSON.stringify(change.morning)).toHaveLength(0);
+    }
+  });
+
+  it("keep one that is waiting when something else on the page changes", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    h.email.state.failures.push("E_RATE_LIMIT_EXCEEDED");
+    await runAt(after(due, 1));
+    await save(alex, { ...MORNING_BY_EMAIL, evening: { on: true, at: "21:00" } });
+    await runAt(after(due, 6));
+    expect(h.email.sent.map((m) => m.subject)).toEqual(["Your morning check-in"]);
   });
 
   it("belong to one person only", async () => {
@@ -428,8 +479,15 @@ describe("the reminder job", () => {
 
     expect(h.email.sent).toHaveLength(1);
     expect(await deliveries()).toHaveLength(1);
+
     // And it has still moved on to the following day.
     expect((await dueAt()).getTime()).toBeGreaterThan(later.getTime());
+
+    // Choosing a new time on the page keeps the record of what was already sent,
+    // which is what stops a second one that day.
+    await save(alex, { ...MORNING_BY_EMAIL, morning: { on: true, at: "07:31" } });
+    await save(alex, { ...MORNING_BY_EMAIL, morning: { on: false, at: "07:31" } });
+    expect(await deliveries()).toMatchObject([{ status: "sent" }]);
   });
 
   it("stays quiet when that day's check-in is already done", async () => {
@@ -524,6 +582,7 @@ describe("the reminder job", () => {
       ["no_address", async () => h.db.update(users).set({ emailVerified: false })],
       ["no_address", async () => h.db.update(users).set({ email: null })],
       ["not_agreed", async () => h.db.update(users).set({ consentVersion: null })],
+      ["reminder_off", async () => h.db.update(reminders).set({ on: false, nextAt: null })],
     ];
     for (const [reason, change] of changes) {
       await h.reset();
@@ -568,12 +627,25 @@ describe("the reminder job", () => {
     await save(alex);
     const due = await dueAt();
     h.email.state.failures.push(
-      ...Array.from({ length: MAX_REMINDER_ATTEMPTS + 2 }, () => "E_INTERNAL_SERVER_ERROR"),
+      ...Array.from({ length: MAX_REMINDER_ATTEMPTS + 2 }, () => "E_RATE_LIMIT_EXCEEDED"),
     );
     for (let run = 0; run < MAX_REMINDER_ATTEMPTS + 2; run++) await runAt(after(due, 1 + run));
     expect(h.email.state.calls).toBe(MAX_REMINDER_ATTEMPTS);
     expect(await deliveries()).toMatchObject([
-      { status: "failed", reason: "sender_error", attempts: MAX_REMINDER_ATTEMPTS },
+      { status: "failed", reason: "rate_limited", attempts: MAX_REMINDER_ATTEMPTS },
+    ]);
+  });
+
+  it("does not try again after a fault on the sender's side, which may have sent it", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    h.email.state.failures.push("E_INTERNAL_SERVER_ERROR");
+    await runAt(after(due, 1));
+    await runAt(after(due, 6));
+    expect(h.email.state.calls).toBe(1);
+    expect(await deliveries()).toMatchObject([
+      { status: "failed", reason: "sender_error", attempts: 1 },
     ]);
   });
 
@@ -594,6 +666,22 @@ describe("the reminder job", () => {
     // Both go once the limit has lifted.
     await runAt(after(due, 6));
     expect(h.email.sent).toHaveLength(2);
+  });
+
+  it("keeps a reminder waiting through a long refusal, then gives up when it is too late", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    // Refused on many more runs than a single reminder's own tries.
+    const runs = MAX_REMINDER_ATTEMPTS + 3;
+    h.email.state.failures.push(...Array.from({ length: runs }, () => "E_DAILY_LIMIT_EXCEEDED"));
+    for (let run = 0; run < runs; run++) await runAt(after(due, 1 + run * 5));
+    expect(h.email.state.calls).toBe(runs);
+    expect(await deliveries()).toMatchObject([{ status: "queued", reason: "daily_limit" }]);
+
+    await runAt(after(due, REMINDER_GRACE_MINUTES + 1));
+    expect(h.email.sent).toHaveLength(0);
+    expect(await deliveries()).toMatchObject([{ status: "missed", reason: "late" }]);
   });
 
   it("gives up for good on a fault in how sending is set up, and says so loudly", async () => {
@@ -643,6 +731,72 @@ describe("the reminder job", () => {
     expect(await deliveries()).toMatchObject([{ status: "failed", reason: "unknown" }]);
   });
 
+  it("gives up on a sender that never answers, or breaks, and does not try that one again", async () => {
+    const senders: [string, EmailSender][] = [
+      ["no_answer", { send: () => new Promise(() => undefined) }],
+      ["unknown", { send: () => Promise.reject(new Error(`could not reach ${ALEX.email}`)) }],
+    ];
+    for (const [reason, email] of senders) {
+      await h.reset();
+      const alex = await signedIn();
+      await save(alex);
+      const due = await dueAt();
+      const counts = await sendDueReminders(h.db, h.env, {
+        now: after(due, 1),
+        email,
+        sendTimeout: 30,
+      });
+      expect(counts, reason).toMatchObject({ failed: 1, put_back: 0, sent: 0 });
+      expect(await deliveries(), reason).toMatchObject([{ status: "failed", reason }]);
+      // The real sender is back for the next run, and is not asked.
+      await runAt(after(due, 6));
+      expect(h.email.state.calls, reason).toBe(0);
+    }
+  });
+
+  it("hands each delivery to the sender once, even when two runs reach for it together", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    const now = after(due, 1);
+    const [waiting] = await h.db
+      .insert(reminderDeliveries)
+      .values({
+        userId: await userId(),
+        kind: "morning",
+        day: wallTime(due, ZONE).day,
+        channel: "email",
+        dueAt: due,
+      })
+      .returning();
+    if (!waiting) throw new Error("expected a delivery");
+    const { cloudflareEmail } = await import("../src/worker/reminders/email.ts");
+    const run = { now, email: cloudflareEmail(h.env.EMAIL) };
+
+    const outcomes = await Promise.all(
+      [1, 2, 3].map(() => deliver(h.db, h.env, run, waiting.id, now)),
+    );
+    expect(outcomes.map((o) => o.outcome).sort()).toEqual(["sent", null, null].sort());
+    expect(h.email.sent).toHaveLength(1);
+    expect(await deliveries()).toMatchObject([{ status: "sent", attempts: 1 }]);
+  });
+
+  it("leaves alone a delivery that is not due yet", async () => {
+    const alex = await signedIn();
+    await save(alex);
+    const due = await dueAt();
+    await h.db.insert(reminderDeliveries).values({
+      userId: await userId(),
+      kind: "morning",
+      day: wallTime(due, ZONE).day,
+      channel: "email",
+      dueAt: due,
+    });
+    await runAt(after(due, -10));
+    expect(h.email.sent).toHaveLength(0);
+    expect(await deliveries()).toMatchObject([{ status: "queued", attempts: 0 }]);
+  });
+
   it("writes off a delivery that was cut off part-way, without sending it again", async () => {
     const alex = await signedIn();
     await save(alex);
@@ -681,6 +835,33 @@ describe("the reminder job", () => {
       "queued null",
     ]);
   });
+
+  // The clocks in west Greenland jump from 23:00 to midnight, so 23:30 that night
+  // happens at 00:30 the next morning. (Skipped on a runtime whose zone data differs.)
+  const NUUK = "America/Nuuk";
+  const lateNight = instantOf("2027-03-27", "23:30", NUUK);
+  it.skipIf(wallTime(lateNight, NUUK).day !== "2027-03-28")(
+    "counts a reminder pushed past midnight by a clock change as the evening it was for",
+    async () => {
+      const alex = await signedIn();
+      await save(alex, {
+        ...MORNING_BY_EMAIL,
+        timeZone: NUUK,
+        morning: OFF,
+        evening: { on: true, at: "23:30" },
+      });
+      await h.db.update(reminders).set({ nextAt: lateNight }).where(eq(reminders.kind, "evening"));
+
+      await runAt(after(lateNight, 1));
+      const next = await dueAt("evening");
+      expect(next).toEqual(instantOf("2027-03-28", "23:30", NUUK));
+      // The following night's is its own day and is sent too, not taken for a repeat.
+      await runAt(after(next, 1));
+
+      expect(h.email.sent).toHaveLength(2);
+      expect((await deliveries()).map((d) => d.day)).toEqual(["2027-03-27", "2027-03-28"]);
+    },
+  );
 
   it("looks again tomorrow at a time zone the runtime does not know", async () => {
     const alex = await signedIn();
@@ -816,6 +997,8 @@ describe("the link in an email that stops them", () => {
     const alex = await signedIn();
     await save(alex);
     const token = await stopToken();
+    // 32 random bytes, in a form that log redaction recognises as a secret.
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
     await oneClick(token);
     await save(alex);
     // A link in an email sent last month must still work.
@@ -856,6 +1039,28 @@ describe("what is kept about reminders", () => {
       { kind: "morning", channel: "email", status: "sent" },
     ]);
     expect(text).not.toContain(token);
+  });
+
+  it("is each person's own: nobody's export holds anyone else's", async () => {
+    const alex = await signedIn();
+    const sam = await signedIn(SAM);
+    await save(alex);
+    await save(sam, { ...MORNING_BY_EMAIL, timeZone: "America/St_Johns" });
+    const alexId = await userId();
+    await runAt(after(await dueAt(), 1));
+    await runAt(after(await dueAt("morning", SAM), 1));
+    const all = await deliveries();
+    const mine = all.filter((d) => d.userId === alexId);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(all.length).toBeGreaterThan(mine.length);
+
+    const exported = (await (await alex.request("/api/account/export")).json()) as Record<
+      string,
+      unknown[]
+    >;
+    expect(exported.reminder_settings).toMatchObject([{ timeZone: ZONE }]);
+    expect(exported.reminders).toHaveLength(2);
+    expect(exported.reminder_deliveries).toHaveLength(mine.length);
   });
 
   it("goes when the account is deleted", async () => {
