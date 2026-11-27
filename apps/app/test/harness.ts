@@ -14,8 +14,11 @@ import {
   type FakeAuth0,
   type FakeIdentity,
 } from "./fake-auth0.ts";
+import { createFakeEmail } from "./fake-email.ts";
 
 export const APP_ORIGIN = "https://app.test";
+export const EMAIL_FROM = "reminders@mail.app.test";
+export const POSTAL_ADDRESS = "1 Test Street, Calgary AB T2P 0A1, Canada";
 
 /** A tiny browser: remembers cookies between requests and sends them back. */
 export class Browser {
@@ -65,6 +68,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
   const databaseUrl = inject("databaseUrl");
   const auth0: FakeAuth0 = await createFakeAuth0();
   const anthropic = createFakeAnthropic();
+  const email = createFakeEmail();
   // The app's whole network: each outside company is played by its stand-in.
   const network: typeof fetch = (input, init) => {
     const host = new URL(input instanceof Request ? input.url : input).host;
@@ -79,6 +83,9 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     AUTH0_CLIENT_SECRET: CLIENT_SECRET,
     SESSION_SECRET: "test-session-secret-0123456789-abcdefghij",
     ANTHROPIC_API_KEY: ANTHROPIC_API_KEY,
+    EMAIL: email.binding,
+    EMAIL_FROM,
+    POSTAL_ADDRESS,
   };
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
@@ -89,6 +96,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     env,
     auth0,
     anthropic,
+    email,
     db,
     browser: () => new Browser(app, env),
     /** Walks a browser through the complete sign-in round trip. */
@@ -126,6 +134,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
       auth0.management.authorised = true;
       auth0.deletedUsers.length = 0;
       anthropic.reset();
+      email.reset();
     },
     async close() {
       await pool.end();

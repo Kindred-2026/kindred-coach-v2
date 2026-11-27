@@ -8,20 +8,22 @@ So far it contains the foundation (the web app shell, sign-in, the database, and
 pipeline that tests and ships it), the privacy basics (a recorded agreement and age
 confirmation before anything else, a download of everything held about a person, and
 account deletion), the coach (a conversation with an AI model, behind a safety check
-that shows crisis helplines when someone may be in danger), and the daily check-ins: a
+that shows crisis helplines when someone may be in danger), the daily check-ins (a
 morning check-in, an evening reflection, gratitude and habits, brought together on the
-Today page with streaks and recent patterns. Reminders and billing come next.
+Today page with streaks and recent patterns), and reminders: an email at a time the
+person chose, on days that check-in is not yet done. Billing comes next.
 
 ## How it is put together
 
-| Piece     | What                                                                       | Where                          |
-| --------- | -------------------------------------------------------------------------- | ------------------------------ |
-| Web app   | React single-page app                                                      | `apps/app/src/client`          |
-| Server    | One Cloudflare Worker (Hono) serving `/api/*` and `/auth/*`                | `apps/app/src/worker`          |
-| Database  | PlanetScale Postgres 18 in Montreal, reached through Cloudflare Hyperdrive | `packages/db`                  |
-| Sign-in   | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth`     |
-| Coach     | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat`     |
-| Check-ins | Morning, evening, gratitude, habits; streaks and the last week or month    | `apps/app/src/worker/checkins` |
+| Piece     | What                                                                       | Where                           |
+| --------- | -------------------------------------------------------------------------- | ------------------------------- |
+| Web app   | React single-page app                                                      | `apps/app/src/client`           |
+| Server    | One Cloudflare Worker (Hono) serving `/api/*` and `/auth/*`                | `apps/app/src/worker`           |
+| Database  | PlanetScale Postgres 18 in Montreal, reached through Cloudflare Hyperdrive | `packages/db`                   |
+| Sign-in   | Auth0, with the session kept in an HttpOnly cookie                         | `apps/app/src/worker/auth`      |
+| Coach     | Anthropic's API: one model writes replies, a smaller one screens messages  | `apps/app/src/worker/chat`      |
+| Check-ins | Morning, evening, gratitude, habits; streaks and the last week or month    | `apps/app/src/worker/checkins`  |
+| Reminders | Emails at times a person chose, sent through Cloudflare Email Sending      | `apps/app/src/worker/reminders` |
 
 The web app and the server ship together as one deployment, on one address. The
 browser never holds a token: after sign-in it has a single encrypted cookie that
@@ -142,6 +144,89 @@ The wording shown when worrying words are found in a check-in (`CHECK_IN_SUPPORT
 in `src/shared/crisis.ts`) is a draft, like the rest of that file, and belongs in the
 same clinical review.
 
+## Reminders
+
+An email at a time the person chose, on days that check-in is not yet done: one for the
+morning check-in, one for the evening reflection (`src/worker/routes/reminders.ts`,
+`src/worker/reminders`, shared rules and the words of the email in
+`src/shared/reminders.ts`). Everything is off until a person switches it on. Email is
+the only route today. Reminders by text message are planned and not built.
+
+- **Three tables.** `reminder_settings` has one row per person: the time zone the times
+  are in, whether email is on, when they agreed to it and to which wording, why it was
+  switched off if they did not do that on the Reminders page, and the value inside their
+  unsubscribe link. `reminders` has one row per person and kind (morning, evening): the
+  clock time, whether it is on, and the exact moment it is next due, which is the only
+  column the job reads to find its work. `reminder_deliveries` has one row for every
+  reminder the app decided to send, and what became of it: sent, skipped, failed or
+  missed, with a short reason code. Its rows are deleted after 90 days by the hourly
+  housekeeping (`DELIVERY_RECORD_DAYS`).
+- **Switching email on is the moment consent is given.** It needs three things: the app
+  able to send, a confirmed address on the account, and the person having been shown the
+  current wording (`emailAgreement`). The time and the version of the wording are stored
+  as the record of their consent. Leaving it on, or switching it off, needs none of them.
+- **A job runs every five minutes** (`sendDueReminders` in `src/worker/reminders/run.ts`,
+  on the `*/5 * * * *` schedule in `wrangler.jsonc`). It works in three steps. Each is
+  safe to repeat and safe to run twice at once, because Cloudflare may run a job late,
+  twice, or not at all:
+  1. **Plan.** Each reminder whose time has come gets a delivery row, if the person has
+     email on, and its next time is moved to the next one still to come, in one
+     transaction. After a long stoppage the days in between are not replayed.
+  2. **Give up on late ones.** A delivery still waiting an hour after its time is marked
+     missed (`REMINDER_GRACE_MINUTES`). A reminder for 08:00 is no use at noon.
+  3. **Deliver.** Each row is marked as being sent, and only then handed to the sender.
+- **A reminder can be missed, but never sent twice.** The delivery row is written before
+  anything is sent, and the table allows one row per person, kind, day and route, so a
+  second reminder for the same day cannot exist. Only one run can mark a row as being
+  sent. If the app stops at that moment, the row is written off as failed 15 minutes
+  later and is not tried again. The same goes for a send that ends without a clear
+  answer: it may or may not have gone, so it is not tried again.
+- **One send at a time.** A run has a single database connection, which takes one query
+  at a time. A run sends at most 500 messages and takes no new work after four minutes,
+  so that it has ended before the next one begins. The next run carries on.
+- **Nothing is sent that is no longer wanted.** Just before each send the job reads the
+  person's row again. Nothing is sent if that day's check-in is already done, if they
+  switched email off, if they have no confirmed address, or if they have withdrawn their
+  agreement to the terms. The row is marked skipped, with the reason.
+- **This is the one place the server uses a stored time zone.** A check-in takes its day
+  from the person's device (see above), but no device is present when a reminder is
+  sent. The zone is taken from the device each time the settings are saved, so someone
+  who travels is reminded by the old zone's clock until they save again. The day a
+  reminder is for is the calendar day in that zone at the moment it came due, and that
+  is the day whose check-in is looked for. Clock changes are handled in
+  `src/shared/zone-time.ts`: a time inside the hour that does not exist when the clocks
+  go forward moves the same number of minutes past the jump, and a time inside the hour
+  that happens twice when they go back is used the first time only. A zone's rules come
+  from the runtime's own time zone data, never from arithmetic of ours.
+- **The unsubscribe link takes one request and no sign-in.** Every email carries the
+  headers that let a mail program show its own "unsubscribe" button, which sends one
+  `POST` to `/api/reminders/stop`. A `GET` on that address changes nothing, because link
+  checkers visit every link in a message: it hands over to the page `/stop-reminders`,
+  which asks, and acts only when its button is pressed. The link in the words of the
+  email goes to that page too. The value in the link can do one thing, switch email
+  reminders off for the person it was sent to, and it stays the same for as long as
+  their settings exist, so a link in an old email still works. It is left out of the
+  data export. Because mail programs call it from outside, `/api/reminders/stop` is let
+  past the check that writes come from our own pages; no other reminder address is.
+- **The sender's errors are sorted by their code** (`src/worker/reminders/email.ts`).
+  Cloudflare answers a refused send with a code, and each code means one of four things:
+  - **Not now** (a rate limit, a fault on its side): the delivery goes back to waiting
+    and a later run tries again, up to three tries in all (`MAX_REMINDER_ATTEMPTS`) and
+    never past the hour in step 2.
+  - **No**: the delivery is marked failed and is not tried again. A code the app does
+    not know is treated this way.
+  - **This address cannot be delivered to** (it is on Cloudflare's list of addresses
+    that bounced or complained): email reminders are switched off for that person, and
+    the Reminders page says why. Writing to it every day would only harm the standing of
+    the address we send from.
+  - **Stop the run** (the daily limit is reached, or sending is not set up properly):
+    the rest of the run would fail the same way, so it ends there and logs
+    `reminders.email_refused`. What is left waits for the next run, and is given up on
+    if that goes on past the hour.
+
+  Only the code is read. The message beside it can name the address, so it is never
+  read or logged.
+
 ## Run it on your machine
 
 You need Node 24, pnpm 10 and Docker.
@@ -154,6 +239,13 @@ pnpm db:migrate               # creates the tables
 cp apps/app/.dev.vars.example apps/app/.dev.vars   # then fill in the Auth0 dev values and an Anthropic API key
 pnpm dev                      # http://localhost:5173
 ```
+
+To try reminders, also set `EMAIL_FROM` and `POSTAL_ADDRESS` in `apps/app/.dev.vars`.
+`pnpm dev` then pretends to send: each message is printed in the terminal and nothing
+leaves your machine. The reminder job does not run by itself locally. Set a reminder for
+a minute or two from now, wait for that time to pass, then open
+`http://localhost:5173/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*` to run it. The same
+address with any other `cron` value runs the hourly housekeeping.
 
 ## Commands
 
@@ -197,7 +289,10 @@ These exist because the first version broke each of them.
   writes. One case can still be told apart by someone who also has the response status:
   when storing the crisis message fails, the failure is logged and the request goes on
   to answer normally. That is deliberate. A failure to store a crisis message must not
-  go unseen. Conversation ids are left out of the logged path.
+  go unseen. Conversation ids are left out of the logged path. Reminders keep the same
+  rule: a log line may hold a delivery id, a reason code or the sender's error code,
+  never an email address, an unsubscribe link or the text of the sender's error, which
+  can name the address.
 - **Crisis safety comes before every limit.** Nothing that can turn a message away
   (a daily limit today, a paywall later) may run before the safety check. The coach
   model is never asked to reply while any message in the conversation is still waiting
@@ -210,6 +305,16 @@ These exist because the first version broke each of them.
   free text runs the word patterns on it (`supportFor`) and shows 911 and 9-8-8 at the
   bottom. Before any feature gives the coach, or any AI model, something a person wrote
   outside the chat, that text must go through the same safety check as a chat message.
+- **A reminder says only that a check-in is ready.** It never carries anything a person
+  wrote, their name or any detail of their health: an email can be read over a shoulder,
+  on a lock screen, or by whoever shares the inbox. The words are in one place,
+  `reminderEmail` in `src/shared/reminders.ts`.
+- **A reminder is never sent twice.** Missing one is the accepted cost. Anything that
+  sends a reminder writes its row in `reminder_deliveries` first, and never tries again
+  after a send whose outcome it does not know.
+- **The wording a person agrees to has a version.** `EMAIL_AGREEMENT_VERSION` in
+  `src/shared/reminders.ts` must change whenever the wording of `emailAgreement` does.
+  The version and the time are the record of that person's consent to be emailed.
 - **Anthropic is told nothing about who is writing:** no email, no account id. Only the
   conversation and the name the person asked to be called.
 - **Every query is scoped to the signed-in user's id** taken from the session, never
@@ -308,7 +413,30 @@ login domain.
    or `chat.reply_failed`. The tests cover the app's side of the conversation with
    Anthropic, not Anthropic's.
 
-### 5. Buildkite and GitHub
+### 5. Cloudflare Email Sending
+
+Sends the reminder emails. Cloudflare still calls it a beta.
+
+1. Sending to anyone needs the **Workers Paid** plan.
+2. In the Cloudflare dashboard, go to **Compute > Email Service > Email Sending** and
+   choose **Onboard Domain**. Prefer a subdomain used only for this. The DNS records are
+   added for you; the domain must use Cloudflare DNS.
+3. In that domain's **Settings**, turn off **Enable email preview**. Left on, Cloudflare
+   stores a full copy of every email sent for about 7 days, which the privacy policy
+   does not tell people about.
+4. Set the two values in `apps/app/wrangler.jsonc`: `EMAIL_FROM` (an address on that
+   domain) and `POSTAL_ADDRESS` (the business's mailing address on one line, which the
+   law requires in every email). Until both are set, email reminders cannot be switched
+   on.
+5. Check that the published contact address (`PRIVACY_CONTACT_EMAIL` in
+   `src/shared/legal.ts`) is one that is read. Every reminder email shows it.
+
+A new account starts with a low daily sending limit. Cloudflare raises it over time and
+does not publish the numbers. When it is reached, the job stops its run, logs
+`reminders.email_refused` and tries again on later runs. A reminder that cannot be sent
+within the hour is missed.
+
+### 6. Buildkite and GitHub
 
 Buildkite runs the pipeline. It has no pipeline file of its own: it reads the two
 workflow files in `.github/workflows` (Buildkite's "Run GitHub Actions workflows on
@@ -332,7 +460,7 @@ that waits to be unblocked. Do not give the environment a wait timer, a deployme
 branch rule or a custom protection rule: Buildkite refuses to run the job with any of
 those.
 
-### 6. GitLab mirror
+### 7. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag on each push.
 
@@ -348,7 +476,7 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 
 Never commit to GitLab directly: the next mirror run overwrites it.
 
-### 7. Linear
+### 8. Linear
 
 Connect the GitHub integration to this repository. Put the issue key in the branch
 name or pull-request title (for example `KIN2-12`) and Linear links and moves the issue

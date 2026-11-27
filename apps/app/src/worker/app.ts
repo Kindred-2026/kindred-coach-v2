@@ -13,6 +13,7 @@ import { chatRoutes } from "./routes/chat.ts";
 import { dayRoutes, habitRoutes, historyRoutes, progressRoutes } from "./routes/checkins.ts";
 import { consentRoutes } from "./routes/consent.ts";
 import { meRoutes } from "./routes/me.ts";
+import { reminderRoutes, STOP_PATH } from "./routes/reminders.ts";
 
 export type AppOptions = AuthOptions;
 
@@ -46,12 +47,14 @@ export function createApp(options: AppOptions = {}) {
     .route("/days", dayRoutes(auth.requireUser))
     .route("/habits", habitRoutes(auth.requireUser))
     .route("/history", historyRoutes(auth.requireUser))
-    .route("/progress", progressRoutes(auth.requireUser));
+    .route("/progress", progressRoutes(auth.requireUser))
+    .route("/reminders", reminderRoutes(auth.requireUser));
 
   const app = new Hono<AppEnv>()
     .use(requestContext)
     .use(secureHeaders())
-    .use(sameOriginOnly(["/auth/backchannel-logout"]))
+    // Called by Auth0's servers, and by mail programs acting on an unsubscribe link.
+    .use(sameOriginOnly(["/auth/backchannel-logout", STOP_PATH]))
     .use(dbMiddleware)
     .route("/auth", auth.routes)
     .route("/api", api);

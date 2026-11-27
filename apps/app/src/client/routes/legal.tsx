@@ -47,12 +47,21 @@ export function Privacy() {
             With each of these we keep the time it was written and last changed. These are
             information about your wellbeing, and may be about your health.
           </li>
+          <li>
+            If you set reminders: the time you chose for each, whether each is on, and the time zone
+            those times are in, which is taken from your device when you save them. Whether email
+            reminders are on, when you switched them on and which wording you agreed to then, and
+            whether they were stopped by the link in an email or because your address could not be
+            delivered to. A record of each reminder: which kind it was, which day it was for,
+            whether it was sent, skipped, failed or missed, and a short code for the reason.
+          </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
           <li>
             Technical logs: the time, the page address, error codes, an internal account number, and
-            for each coach reply its size and how long it took. Never anything you or the coach
-            write. No log entry records that crisis helplines were shown.
+            for each coach reply its size and how long it took, and for reminders how many were sent
+            and a code for any that failed, never the address they went to. Never anything you or
+            the coach write. No log entry records that crisis helplines were shown.
           </li>
         </ul>
         <p>
@@ -64,9 +73,29 @@ export function Privacy() {
       <Section title="Why we collect it">
         <p>
           To run your account, to give you the coach's replies, to show your check-ins back to you
-          with your streaks and recent patterns, to show times correctly, to keep the service secure
-          and limit misuse, and to confirm we are allowed to offer it to you. It is never sold and
-          never used for advertising.
+          with your streaks and recent patterns, to send the reminders you asked for, to show times
+          correctly, to keep the service secure and limit misuse, and to confirm we are allowed to
+          offer it to you. It is never sold and never used for advertising.
+        </p>
+        <p>
+          Reminders are off unless you switch them on. You can switch on one for the morning
+          check-in and one for the evening reflection, each at a time you choose. They are sent by
+          email, to the email address on your account, and only after you have read and agreed to
+          how email reminders work. Apart from sign-in and your account, sending these reminders is
+          the only thing your email address is used for. We use the times you chose and their time
+          zone to work out when each reminder is due. A reminder is sent only on a day when that
+          check-in is not yet done. To know that, we look at whether the day's check-in exists, not
+          at what it says.
+        </p>
+        <p>
+          A reminder email says that a check-in is ready and gives a link to the app. It says who
+          sent it, with a mailing address, and has a link to stop the emails. It never contains
+          anything you wrote, your name, or anything about your health. It does show that you use
+          Kindred Coach to anyone who can see your inbox or the notification on your screen.
+        </p>
+        <p>
+          If email cannot be delivered to your address, email reminders are switched off
+          automatically, and the Reminders page says so.
         </p>
         <p>
           Your check-ins are not sent to any AI model, and the coach cannot see them. They are
@@ -113,7 +142,14 @@ export function Privacy() {
           <li>
             <strong>Cloudflare</strong> (Cloudflare, Inc., United States) delivers the app and runs
             its server code. Requests pass through its network, and its technical logs are kept
-            outside Canada.
+            outside Canada. It also sends the reminder emails, through its service Cloudflare Email
+            Sending, which is still a beta: a service that is not yet finished. Each reminder email
+            (your address, the subject and the text) passes through Cloudflare and then goes to your
+            own email provider. Cloudflare does not say in which country it handles these emails;
+            treat it as the United States, and possibly other countries. Cloudflare keeps a log of
+            the emails it has sent for up to about 30 days. It also keeps a list of addresses that
+            email could not be delivered to, or that complained about an email, so that it does not
+            write to them again. We do not know how long an address stays on that list.
           </li>
         </ul>
         <p>
@@ -136,6 +172,14 @@ export function Privacy() {
           keep a record that a deletion happened, with no personal details in it. Copies in database
           backups disappear as those backups expire.
         </p>
+        <p>
+          Your reminder times and settings, and the record of when you agreed to email reminders,
+          stay while your account is open, also after you switch reminders off. The record of each
+          reminder is kept for 90 days and then deleted automatically. All of this is in the
+          download of your information, and is deleted with your account. Cloudflare's log of sent
+          emails and its list of addresses it will not write to are kept by Cloudflare, as described
+          above. Deleting your account does not remove your address from them.
+        </p>
       </Section>
 
       <Section title="Your choices">
@@ -154,8 +198,14 @@ export function Privacy() {
             deleted, and a habit's tick for that day can be taken away.
           </li>
           <li>
+            <strong>Stop reminders:</strong> switch them off on the Reminders page, or use the link
+            in any reminder email. The link works without signing in, and opens a page that asks you
+            to confirm. Either way they stop straight away.
+          </li>
+          <li>
             <strong>Withdraw your agreement:</strong> from your Account page. The app is then closed
-            to you until you agree again; what you saved stays until you delete it.
+            to you until you agree again, and no reminders are sent; what you saved stays until you
+            delete it.
           </li>
         </ul>
       </Section>
@@ -205,6 +255,21 @@ export function Terms() {
         <p>
           To keep the service fair and affordable there is a limit on how many replies you can ask
           for each day. Crisis helplines are always shown, whatever the limit.
+        </p>
+      </Section>
+
+      <Section title="Reminders">
+        <p>
+          You can ask for an email reminder of your morning check-in and of your evening reflection,
+          each at a time you choose. Reminders are off unless you switch them on, and one is sent
+          only on a day when that check-in is not yet done. You can stop them at any time, on the
+          Reminders page or with the link in any reminder email.
+        </p>
+        <p>
+          Reminders are a convenience. One is normally sent within about five minutes after the time
+          you chose, but it can be late, and it is dropped if it cannot be sent within an hour. It
+          may also not arrive at all. Do not rely on a reminder for anything important, such as
+          taking medication.
         </p>
       </Section>
 

@@ -1,5 +1,6 @@
 import type { Db, User } from "@kindred/db";
 import type { Context } from "hono";
+import type { EmailBinding } from "./reminders/email.ts";
 
 /** Everything the Worker reads from its environment. Declared in wrangler.jsonc. */
 export interface Bindings {
@@ -13,6 +14,12 @@ export interface Bindings {
   SESSION_SECRET: string;
   /** Anthropic API key. Used only for the coach's replies and the safety screen. */
   ANTHROPIC_API_KEY: string;
+  /** Cloudflare Email Sending. Used only for the reminders a person switched on. */
+  EMAIL: EmailBinding;
+  /** The address reminders are sent from, on a domain set up for sending. */
+  EMAIL_FROM: string;
+  /** The sender's mailing address, one line. Anti-spam law wants it in every email. */
+  POSTAL_ADDRESS: string;
 }
 
 export interface Variables {

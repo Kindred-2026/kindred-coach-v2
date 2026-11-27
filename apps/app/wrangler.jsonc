@@ -29,14 +29,24 @@
     // Replace both with the real values (see README).
     "APP_BASE_URL": "https://app.example.com",
     "AUTH0_DOMAIN": "example.ca.auth0.com",
-    "AUTH0_CLIENT_ID": "replace-me"
+    "AUTH0_CLIENT_ID": "replace-me",
+    // Reminder emails. Until both are real, email reminders cannot be switched on.
+    // EMAIL_FROM: an address on the domain set up in Cloudflare Email Sending.
+    // POSTAL_ADDRESS: the business's mailing address on one line; it goes in every email.
+    "EMAIL_FROM": "replace-me",
+    "POSTAL_ADDRESS": "replace-me"
   },
+
+  // Cloudflare Email Sending. Sends the reminder emails and nothing else.
+  "send_email": [{ "name": "EMAIL" }],
 
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
   "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET", "ANTHROPIC_API_KEY"] },
 
-  // Hourly housekeeping (expired sessions).
-  "triggers": { "crons": ["17 * * * *"] },
+  // Every five minutes: reminders that have come due. Hourly: housekeeping (expired
+  // sessions, unfinished account deletions, old reminder records). The two strings
+  // are matched in src/worker/scheduled.ts; a test fails if they drift apart.
+  "triggers": { "crons": ["*/5 * * * *", "17 * * * *"] },
 
   // Logs hold ids and codes only; see src/worker/log.ts.
   "observability": { "enabled": true },

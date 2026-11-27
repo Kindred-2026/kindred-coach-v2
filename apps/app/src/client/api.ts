@@ -10,6 +10,7 @@ import type {
   ProgressRange,
 } from "../shared/checkins.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
+import type { EmailReadiness, ReminderSettings, ReminderTime } from "../shared/reminders.ts";
 import type { AppType } from "../worker/app.ts";
 import { forgetEverythingKept } from "./kept-draft.ts";
 
@@ -262,4 +263,43 @@ export async function fetchProgress(today: string, days: ProgressRange): Promise
   const res = await api.api.progress.$get({ query: { today, days: String(days) } });
   if (res.status !== 200) throw await toApiError(res);
   return (await res.json()).progress;
+}
+
+/*
+ * Reminders.
+ */
+
+/** A person's reminder settings, and whether email can be sent for their account. */
+export interface Reminders {
+  settings: ReminderSettings;
+  email: EmailReadiness;
+}
+
+export async function fetchReminders(): Promise<Reminders> {
+  const res = await api.api.reminders.$get();
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+export async function saveReminders(settings: {
+  /** The zone the times are in. */
+  timeZone: string;
+  morning: ReminderTime;
+  evening: ReminderTime;
+  /** `agreedTo` is the version of the wording the person ticked, when switching email on. */
+  email: { on: boolean; agreedTo?: string };
+}): Promise<Reminders> {
+  const res = await api.api.reminders.$put({ json: settings });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/**
+ * Switches email reminders off for whoever was sent the link this value came in. Works
+ * without being signed in. Call it only when the person has pressed the button: mail
+ * scanners open every link in a message, and opening one must change nothing.
+ */
+export async function stopReminderEmails(token: string): Promise<void> {
+  const res = await api.api.reminders.stop.$post({ query: { t: token } });
+  if (res.status !== 200) throw await toApiError(res);
 }

@@ -154,14 +154,15 @@ function KeyPoints() {
       </Point>
       <Point title="Why">
         To run your account and provide the coaching features. It is never sold and never used for
-        advertising.
+        advertising. Reminders are off unless you switch them on. They go to your email address and
+        never include anything you wrote.
       </Point>
       <Point title="Who else handles it">
         The companies that run the app for us: sign-in, hosting, the database, and the AI model that
-        writes the coach's replies. The database is in Canada. What you write to the coach is sent
-        to the AI company in the United States to produce each reply; your check-ins are not. All of
-        these companies are based in the United States, where courts and government authorities can
-        lawfully demand access.
+        writes the coach's replies. The hosting company also sends any reminder emails. The database
+        is in Canada. What you write to the coach is sent to the AI company in the United States to
+        produce each reply; your check-ins are not. All of these companies are based in the United
+        States, where courts and government authorities can lawfully demand access.
       </Point>
       <Point title="What could go wrong">
         No online service can promise perfect security. If there were a breach, what you have

@@ -8,3 +8,7 @@ AUTH0_CLIENT_SECRET=
 SESSION_SECRET=
 # From the Claude Console. Use a key from a development workspace with a low spend limit.
 ANTHROPIC_API_KEY=
+# Reminder emails. Leave both out and email reminders simply cannot be switched on.
+# With both set, `pnpm dev` pretends to send: the message is printed, nothing leaves.
+EMAIL_FROM=
+POSTAL_ADDRESS=

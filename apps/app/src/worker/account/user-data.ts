@@ -9,6 +9,9 @@ import {
   habits,
   messages,
   morningCheckIns,
+  reminderDeliveries,
+  reminderSettings,
+  reminders,
   sessions,
   type User,
 } from "@kindred/db";
@@ -150,6 +153,48 @@ export const USER_DATA_TABLES = {
       .from(habitChecks)
       .where(eq(habitChecks.userId, userId))
       .orderBy(asc(habitChecks.day), asc(habitChecks.habitId)),
+  // The value inside the unsubscribe link is left out: whoever holds it can switch
+  // the person's email reminders off.
+  reminder_settings: (db, userId) =>
+    db
+      .select({
+        timeZone: reminderSettings.timeZone,
+        emailOn: reminderSettings.emailOn,
+        emailAgreedAt: reminderSettings.emailAgreedAt,
+        emailAgreedTo: reminderSettings.emailAgreedTo,
+        emailStopped: reminderSettings.emailStopped,
+        createdAt: reminderSettings.createdAt,
+        updatedAt: reminderSettings.updatedAt,
+      })
+      .from(reminderSettings)
+      .where(eq(reminderSettings.userId, userId)),
+  reminders: (db, userId) =>
+    db
+      .select({
+        kind: reminders.kind,
+        at: reminders.at,
+        on: reminders.on,
+        nextAt: reminders.nextAt,
+        updatedAt: reminders.updatedAt,
+      })
+      .from(reminders)
+      .where(eq(reminders.userId, userId))
+      .orderBy(asc(reminders.kind)),
+  // What was sent, or not, and why: kept for a limited time (see the privacy page).
+  reminder_deliveries: (db, userId) =>
+    db
+      .select({
+        kind: reminderDeliveries.kind,
+        day: reminderDeliveries.day,
+        channel: reminderDeliveries.channel,
+        dueAt: reminderDeliveries.dueAt,
+        status: reminderDeliveries.status,
+        reason: reminderDeliveries.reason,
+        updatedAt: reminderDeliveries.updatedAt,
+      })
+      .from(reminderDeliveries)
+      .where(eq(reminderDeliveries.userId, userId))
+      .orderBy(asc(reminderDeliveries.dueAt), asc(reminderDeliveries.kind)),
 } satisfies Record<string, Reader>;
 
 /** Everything held about one person, in a form they can read and keep. */

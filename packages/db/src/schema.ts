@@ -329,6 +329,122 @@ export const habitChecks = pgTable(
   ],
 );
 
+/**
+ * How a person has asked to be reminded: one row each, created the first time they
+ * save reminder settings. The times themselves are in `reminders`.
+ */
+export const reminderSettings = pgTable(
+  "reminder_settings",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // The IANA zone the reminder times are in, taken from the person's device when
+    // they saved. Reminders are the one thing the server times by a stored zone,
+    // because no device is present when they are sent.
+    timeZone: text("time_zone").notNull(),
+    emailOn: boolean("email_on").notNull().default(false),
+    // When they last switched email reminders on, and which wording they agreed to.
+    // This is the record of consent that anti-spam law asks the sender to keep.
+    emailAgreedAt: timestamptz("email_agreed_at"),
+    emailAgreedTo: text("email_agreed_to"),
+    // Set when email reminders were switched off other than on the settings page:
+    // by the link in an email, or by us because the address could not be delivered to.
+    emailStopped: text("email_stopped"),
+    // The unguessable value in each email's unsubscribe link. Not a password: it can
+    // only switch email reminders off.
+    stopToken: text("stop_token").notNull().unique(),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("reminder_settings_time_zone_check", sql`char_length(${t.timeZone}) between 1 and 64`),
+    check(
+      "reminder_settings_email_stopped_check",
+      sql`${t.emailStopped} in ('link', 'undeliverable')`,
+    ),
+    // Email can only be on with a record of when it was agreed to.
+    check(
+      "reminder_settings_email_agreed_check",
+      sql`not ${t.emailOn} or (${t.emailAgreedAt} is not null and ${t.emailAgreedTo} is not null)`,
+    ),
+    check("reminder_settings_stop_token_check", sql`char_length(${t.stopToken}) >= 32`),
+  ],
+);
+
+/**
+ * One row per kind of reminder a person has set a time for. `nextAt` is the exact
+ * moment the next one is due, worked out from `at` in the person's zone; it is null
+ * while the reminder is off. The scheduled job reads only this column to find its work.
+ */
+export const reminders = pgTable(
+  "reminders",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text().notNull(),
+    // Clock time, "HH:MM", in the zone held in `reminder_settings`.
+    at: text().notNull(),
+    on: boolean().notNull().default(false),
+    nextAt: timestamptz("next_at"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.kind] }),
+    check("reminders_kind_check", sql`${t.kind} in ('morning', 'evening')`),
+    check("reminders_at_check", sql`${t.at} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check("reminders_next_at_check", sql`${t.on} = (${t.nextAt} is not null)`),
+    index("reminders_next_at_idx").on(t.nextAt).where(sql`${t.nextAt} is not null`),
+  ],
+);
+
+/**
+ * Every reminder the app decided to send, and what became of it. A row is written
+ * before anything is sent, so the same reminder is never sent twice, and each row is
+ * kept for a while so a person can see what they were sent.
+ *
+ * `status`: `queued` (waiting to be sent), `sending` (handed to the sender; if the app
+ * stopped at that moment it stays here and is never sent again), `sent`, `skipped`
+ * (not needed, for example the check-in was already done), `failed` and `missed`
+ * (not sent in time). `reason` is a short code, never text from a person or a provider.
+ */
+export const reminderDeliveries = pgTable(
+  "reminder_deliveries",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text().notNull(),
+    // The calendar day, in the person's zone, that the reminder was for.
+    day: date({ mode: "string" }).notNull(),
+    channel: text().notNull(),
+    dueAt: timestamptz("due_at").notNull(),
+    status: text().notNull().default("queued"),
+    reason: text(),
+    attempts: integer().notNull().default(0),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // At most one of each kind, on each day, by each route: the guard against repeats.
+    unique("reminder_deliveries_once_key").on(t.userId, t.kind, t.day, t.channel),
+    check("reminder_deliveries_kind_check", sql`${t.kind} in ('morning', 'evening')`),
+    check("reminder_deliveries_channel_check", sql`${t.channel} in ('email')`),
+    check(
+      "reminder_deliveries_status_check",
+      sql`${t.status} in ('queued', 'sending', 'sent', 'skipped', 'failed', 'missed')`,
+    ),
+    check("reminder_deliveries_reason_check", sql`${t.reason} ~ '^[a-z_]{1,40}$'`),
+    index("reminder_deliveries_unfinished_idx")
+      .on(t.dueAt)
+      .where(sql`${t.status} in ('queued', 'sending')`),
+    index("reminder_deliveries_created_at_idx").on(t.createdAt),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
@@ -337,3 +453,6 @@ export type MorningCheckIn = typeof morningCheckIns.$inferSelect;
 export type EveningReflection = typeof eveningReflections.$inferSelect;
 export type GratitudeEntry = typeof gratitudeEntries.$inferSelect;
 export type Habit = typeof habits.$inferSelect;
+export type ReminderSettings = typeof reminderSettings.$inferSelect;
+export type Reminder = typeof reminders.$inferSelect;
+export type ReminderDelivery = typeof reminderDeliveries.$inferSelect;

@@ -10,7 +10,9 @@ import { Habits } from "./routes/habits.tsx";
 import { History } from "./routes/history.tsx";
 import { Privacy, Terms } from "./routes/legal.tsx";
 import { NotFound } from "./routes/not-found.tsx";
+import { Reminders } from "./routes/reminders.tsx";
 import { Root } from "./routes/root.tsx";
+import { StopReminders } from "./routes/stop-reminders.tsx";
 import { Day, Today } from "./routes/today.tsx";
 
 const queryClient = new QueryClient({
@@ -27,6 +29,8 @@ const router = createBrowserRouter([
   // Readable by anyone, signed in or not.
   { path: "/privacy", Component: Privacy },
   { path: "/terms", Component: Terms },
+  // Where the "stop these emails" link in a reminder lands. It works without signing in.
+  { path: "/stop-reminders", Component: StopReminders },
   {
     path: "/",
     Component: Root,
@@ -44,6 +48,7 @@ const router = createBrowserRouter([
       { path: "history", Component: History },
       { path: "coach", Component: Coach },
       { path: "account", Component: Account },
+      { path: "reminders", Component: Reminders },
       { path: "*", Component: NotFound },
     ],
   },
