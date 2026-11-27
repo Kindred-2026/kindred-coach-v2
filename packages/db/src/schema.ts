@@ -355,6 +355,14 @@ export const reminderSettings = pgTable(
     // The unguessable value in each email's unsubscribe link: 64 hexadecimal
     // characters. Not a password: it can only switch email reminders off.
     stopToken: text("stop_token").notNull().unique(),
+    // Text messages, kept the same way as email: whether they are on, when the person
+    // last switched them on and which wording they agreed to, and why they were
+    // switched off if not on the settings page: the phone replied STOP (`reply`), or
+    // the number could not be delivered to (`undeliverable`).
+    smsOn: boolean("sms_on").notNull().default(false),
+    smsAgreedAt: timestamptz("sms_agreed_at"),
+    smsAgreedTo: text("sms_agreed_to"),
+    smsStopped: text("sms_stopped"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
@@ -370,6 +378,73 @@ export const reminderSettings = pgTable(
       sql`not ${t.emailOn} or (${t.emailAgreedAt} is not null and ${t.emailAgreedTo} is not null)`,
     ),
     check("reminder_settings_stop_token_check", sql`char_length(${t.stopToken}) >= 32`),
+    check(
+      "reminder_settings_sms_stopped_check",
+      sql`${t.smsStopped} in ('reply', 'undeliverable')`,
+    ),
+    // Text messages can only be on with a record of when they were agreed to.
+    check(
+      "reminder_settings_sms_agreed_check",
+      sql`not ${t.smsOn} or (${t.smsAgreedAt} is not null and ${t.smsAgreedTo} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * The mobile number a person gave for text-message reminders: one row each, deleted
+ * when they remove the number. A number is used only once the person has typed in the
+ * code texted to it (`confirmed_at`). Not unique on the number: two accounts may share
+ * a phone.
+ *
+ * The code itself is never stored, only a keyed hash of it, with when it stops working
+ * and how many wrong tries it has had.
+ */
+export const phones = pgTable(
+  "phones",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // "+1" and ten digits.
+    number: text().notNull(),
+    confirmedAt: timestamptz("confirmed_at"),
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamptz("code_expires_at"),
+    codeTries: integer("code_tries").notNull().default(0),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("phones_number_check", sql`${t.number} ~ '^\\+1[2-9][0-9]{9}$'`),
+    // A code always has a time it stops working.
+    check("phones_code_check", sql`(${t.codeHash} is null) = (${t.codeExpiresAt} is null)`),
+    index("phones_number_idx").on(t.number),
+  ],
+);
+
+/**
+ * One row for every code texted to confirm a phone number: who asked, and when. It is
+ * what limits how many codes one person can ask for, and how many any one phone can be
+ * sent whoever asks. Rows are deleted after a day by the hourly housekeeping.
+ *
+ * Kept apart from `phones` so that removing a number, or giving another, does not
+ * start the limits afresh: that could be used to text somebody else's phone without
+ * end. So that a removed number is not kept here either, `number_key` is a keyed hash
+ * of the number the code went to, never the number.
+ */
+export const phoneCodesSent = pgTable(
+  "phone_codes_sent",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    numberKey: text("number_key").notNull(),
+    sentAt: timestamptz("sent_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("phone_codes_sent_user_id_sent_at_idx").on(t.userId, t.sentAt),
+    index("phone_codes_sent_number_key_sent_at_idx").on(t.numberKey, t.sentAt),
   ],
 );
 
@@ -436,7 +511,7 @@ export const reminderDeliveries = pgTable(
     // At most one of each kind, on each day, by each route: the guard against repeats.
     unique("reminder_deliveries_once_key").on(t.userId, t.kind, t.day, t.channel),
     check("reminder_deliveries_kind_check", sql`${t.kind} in ('morning', 'evening')`),
-    check("reminder_deliveries_channel_check", sql`${t.channel} in ('email')`),
+    check("reminder_deliveries_channel_check", sql`${t.channel} in ('email', 'sms')`),
     check(
       "reminder_deliveries_status_check",
       sql`${t.status} in ('queued', 'sending', 'sent', 'skipped', 'failed', 'missed')`,
@@ -458,5 +533,6 @@ export type EveningReflection = typeof eveningReflections.$inferSelect;
 export type GratitudeEntry = typeof gratitudeEntries.$inferSelect;
 export type Habit = typeof habits.$inferSelect;
 export type ReminderSettings = typeof reminderSettings.$inferSelect;
+export type Phone = typeof phones.$inferSelect;
 export type Reminder = typeof reminders.$inferSelect;
 export type ReminderDelivery = typeof reminderDeliveries.$inferSelect;

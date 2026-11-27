@@ -34,13 +34,23 @@
     // EMAIL_FROM: an address on the domain set up in Cloudflare Email Sending.
     // POSTAL_ADDRESS: the business's mailing address on one line; it goes in every email.
     "EMAIL_FROM": "replace-me",
-    "POSTAL_ADDRESS": "replace-me"
+    "POSTAL_ADDRESS": "replace-me",
+    // Reminder text messages, sent through Telnyx. Until both are real, and the secret
+    // TELNYX_API_KEY is set, and POSTAL_ADDRESS above is real, text messages cannot be
+    // switched on.
+    // SMS_FROM: the verified toll-free number texts come from, as "+1" and ten digits.
+    // TELNYX_PUBLIC_KEY: the public key shown in the Telnyx portal (base64). It proves
+    // that a call to /api/telnyx/webhook came from Telnyx.
+    "SMS_FROM": "replace-me",
+    "TELNYX_PUBLIC_KEY": "replace-me"
   },
 
   // Cloudflare Email Sending. Sends the reminder emails and nothing else.
   "send_email": [{ "name": "EMAIL" }],
 
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
+  // TELNYX_API_KEY is a secret too, set the same way, but it is left out of this list
+  // on purpose: the app must deploy without it, with text messages simply unavailable.
   "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET", "ANTHROPIC_API_KEY"] },
 
   // Every five minutes: reminders that have come due. Hourly: housekeeping (expired

@@ -15,6 +15,7 @@ import {
   type FakeIdentity,
 } from "./fake-auth0.ts";
 import { createFakeEmail } from "./fake-email.ts";
+import { createFakeTelnyx, SMS_FROM, TELNYX_API_KEY } from "./fake-telnyx.ts";
 
 export const APP_ORIGIN = "https://app.test";
 export const EMAIL_FROM = "reminders@mail.app.test";
@@ -69,10 +70,13 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
   const auth0: FakeAuth0 = await createFakeAuth0();
   const anthropic = createFakeAnthropic();
   const email = createFakeEmail();
+  const telnyx = await createFakeTelnyx();
   // The app's whole network: each outside company is played by its stand-in.
   const network: typeof fetch = (input, init) => {
     const host = new URL(input instanceof Request ? input.url : input).host;
-    return host === anthropic.host ? anthropic.fetch(input, init) : auth0.fetch(input, init);
+    if (host === anthropic.host) return anthropic.fetch(input, init);
+    if (host === telnyx.host) return telnyx.fetch(input, init);
+    return auth0.fetch(input, init);
   };
   const app = createApp({ fetch: network });
   const env: Bindings = {
@@ -86,6 +90,9 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     EMAIL: email.binding,
     EMAIL_FROM,
     POSTAL_ADDRESS,
+    TELNYX_API_KEY,
+    SMS_FROM,
+    TELNYX_PUBLIC_KEY: telnyx.publicKey,
   };
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
@@ -97,6 +104,9 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
     auth0,
     anthropic,
     email,
+    telnyx,
+    /** The stand-in network, for code that is run outside a request. */
+    network,
     db,
     browser: () => new Browser(app, env),
     /** Walks a browser through the complete sign-in round trip. */
@@ -135,6 +145,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
       auth0.deletedUsers.length = 0;
       anthropic.reset();
       email.reset();
+      telnyx.reset();
     },
     async close() {
       await pool.end();

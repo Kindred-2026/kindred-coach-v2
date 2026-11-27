@@ -2,6 +2,7 @@ import {
   type Db,
   eveningReflections,
   morningCheckIns,
+  phones,
   reminderDeliveries,
   reminderSettings,
   reminders,
@@ -12,15 +13,19 @@ import { PRIVACY_CONTACT_EMAIL } from "../../shared/legal.ts";
 import {
   DELIVERY_RECORD_DAYS,
   MAX_REMINDER_ATTEMPTS,
+  REMINDER_CHANNELS,
   REMINDER_GRACE_MINUTES,
+  type ReminderChannel,
   type ReminderKind,
   reminderEmail,
+  reminderText,
 } from "../../shared/reminders.ts";
 import { dayAskedFor, nextOccurrence } from "../../shared/zone-time.ts";
 import type { Bindings } from "../env.ts";
 import { describeError, log } from "../log.ts";
 import type { EmailSender, SendResult } from "./email.ts";
-import { emailSetUp } from "./store.ts";
+import { SMS_NO_CLEAR_ANSWER, type SmsSender } from "./sms.ts";
+import { emailSetUp, smsSetUp } from "./store.ts";
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -42,6 +47,8 @@ export interface ReminderRun {
   now?: Date;
   /** Sends the email. Null when email has not been set up. */
   email: EmailSender | null;
+  /** Sends the text messages. Null when text messages have not been set up. */
+  sms: SmsSender | null;
   /** How long one message may take, in milliseconds. Tests shorten it. */
   sendTimeout?: number;
 }
@@ -52,10 +59,10 @@ export interface ReminderRun {
  * It works in three steps, each safe to repeat and safe to run twice at once, because
  * the platform may run a job late, twice, or not at all:
  *
- *  1. Plan. Each reminder whose time has come gets a delivery row if the person has
- *     email on, and its next time is moved to the next one still to come, in one
- *     transaction. The row's unique key is what
- *     makes a second reminder for the same day impossible.
+ *  1. Plan. Each reminder whose time has come gets a delivery row for each route the
+ *     person has on (email, text message), and its next time is moved to the next one
+ *     still to come, in one transaction. The row's unique key is what makes a second
+ *     reminder for the same day by the same route impossible.
  *  2. Give up on what is too late: a reminder for 08:00 is no use at noon.
  *  3. Deliver. Each row is marked as being sent before it is handed over. If the app
  *     stops at that moment the person may miss one reminder, but can never get two.
@@ -103,22 +110,46 @@ export async function sendDueReminders(
     .returning({ id: reminderDeliveries.id });
   counts.failed = cutOff.length;
 
-  const waiting = await db
-    .select({ id: reminderDeliveries.id })
-    .from(reminderDeliveries)
-    .where(and(eq(reminderDeliveries.status, "queued"), lte(reminderDeliveries.dueAt, now)))
-    .orderBy(asc(reminderDeliveries.dueAt))
-    .limit(SENDS_PER_RUN);
+  // The oldest of what is waiting, taken route by route: were they taken together, a
+  // long queue for a route whose sender is refusing everything would fill the run, and
+  // the other route's reminders would wait behind it until they were too late.
+  const waiting: { id: string; channel: string; dueAt: Date }[] = [];
+  for (const channel of REMINDER_CHANNELS) {
+    const queued = await db
+      .select({
+        id: reminderDeliveries.id,
+        channel: reminderDeliveries.channel,
+        dueAt: reminderDeliveries.dueAt,
+      })
+      .from(reminderDeliveries)
+      .where(
+        and(
+          eq(reminderDeliveries.status, "queued"),
+          eq(reminderDeliveries.channel, channel),
+          lte(reminderDeliveries.dueAt, now),
+        ),
+      )
+      .orderBy(asc(reminderDeliveries.dueAt))
+      .limit(SENDS_PER_RUN);
+    waiting.push(...queued);
+  }
+  waiting.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
 
   // One at a time: the run has a single database connection, which takes one query at
   // a time. At a few hundred people that is seconds of work.
-  for (const { id } of waiting) {
-    if (Date.now() - started > RUN_BUDGET) break;
+  const halted = new Set<string>();
+  let taken = 0;
+  for (const { id, channel } of waiting) {
+    if (taken >= SENDS_PER_RUN || Date.now() - started > RUN_BUDGET) break;
+    if (halted.has(channel)) continue;
+    taken += 1;
     const { outcome, halt } = await deliver(db, env, run, id, now);
     if (outcome) counts[outcome] += 1;
-    // The sender is refusing everything. What is left waits for the next run, and
-    // is given up on if that goes on past the time a reminder is still useful.
-    if (halt) break;
+    // The sender is refusing everything. What is left for it waits for the next run,
+    // and is given up on if that goes on past the time a reminder is still useful.
+    // The other route has its own sender, and carries on.
+    if (halt) halted.add(channel);
+    if (halted.size === REMINDER_CHANNELS.length) break;
   }
 
   if (planning !== null) {
@@ -141,6 +172,7 @@ async function plan(db: Db, now: Date): Promise<number> {
           dueAt: reminders.nextAt,
           timeZone: reminderSettings.timeZone,
           emailOn: reminderSettings.emailOn,
+          smsOn: reminderSettings.smsOn,
         })
         .from(reminders)
         .innerJoin(reminderSettings, eq(reminderSettings.userId, reminders.userId))
@@ -169,14 +201,17 @@ async function plan(db: Db, now: Date): Promise<number> {
             .where(mine);
           continue;
         }
-        if (row.emailOn) {
+        const routes: ReminderChannel[] = [];
+        if (row.emailOn) routes.push("email");
+        if (row.smsOn) routes.push("sms");
+        for (const channel of routes) {
           const added = await tx
             .insert(reminderDeliveries)
             .values({
               userId: row.userId,
               kind: row.kind,
               day,
-              channel: "email",
+              channel,
               dueAt: row.dueAt,
               createdAt: now,
               updatedAt: now,
@@ -204,7 +239,6 @@ export async function deliver(
   id: string,
   now: Date,
 ): Promise<{ outcome: Outcome | null; halt?: boolean | undefined }> {
-  const { email } = run;
   const mine = eq(reminderDeliveries.id, id);
   // Marked as being sent before anything is sent. Only one run can win this update.
   const [delivery] = await db
@@ -228,20 +262,26 @@ export async function deliver(
     return { outcome, halt };
   };
 
+  const byText = delivery.channel === "sms";
   // Read at the last moment: the person may have switched reminders off, lost their
-  // confirmed address, or done the check-in since this was planned.
+  // confirmed address or phone number, or done the check-in since this was planned.
   const [person] = await db
     .select({
       email: users.email,
       emailVerified: users.emailVerified,
       consentVersion: users.consentVersion,
       emailOn: reminderSettings.emailOn,
+      smsOn: reminderSettings.smsOn,
       stopToken: reminderSettings.stopToken,
+      phone: phones.number,
+      phoneConfirmedAt: phones.confirmedAt,
     })
     .from(users)
     .innerJoin(reminderSettings, eq(reminderSettings.userId, users.id))
+    .leftJoin(phones, eq(phones.userId, users.id))
     .where(eq(users.id, delivery.userId));
-  if (!person?.emailOn) return finish("skipped", "channel_off");
+  const on = byText ? person?.smsOn : person?.emailOn;
+  if (!person || !on) return finish("skipped", "channel_off");
   // Someone who has withdrawn their agreement to the terms hears nothing more from us.
   if (person.consentVersion === null) return finish("skipped", "not_agreed");
   const [reminder] = await db
@@ -249,57 +289,88 @@ export async function deliver(
     .from(reminders)
     .where(and(eq(reminders.userId, delivery.userId), eq(reminders.kind, delivery.kind)));
   if (!reminder?.on) return finish("skipped", "reminder_off");
-  if (!person.email || !person.emailVerified) return finish("skipped", "no_address");
+  // Only ever to an address or a number the person has confirmed is theirs.
+  const phone = person.phoneConfirmedAt ? person.phone : null;
+  const address = person.emailVerified ? person.email : null;
+  if (byText ? !phone : !address) return finish("skipped", byText ? "no_number" : "no_address");
   const kind = delivery.kind as ReminderKind;
   if (await alreadyDone(db, delivery.userId, kind, delivery.day)) {
     return finish("skipped", "already_done");
   }
-  const setUp = emailSetUp(env);
-  if (!email || !setUp) return finish("failed", "not_set_up", true);
 
-  const token = encodeURIComponent(person.stopToken);
-  const message = reminderEmail({
-    kind,
-    appUrl: env.APP_BASE_URL,
-    stopUrl: `${env.APP_BASE_URL}/stop-reminders?t=${token}`,
-    postalAddress: setUp.postalAddress,
-    contactEmail: PRIVACY_CONTACT_EMAIL,
-  });
-  const unknown: SendResult = { ok: false, code: "unknown", again: false, gone: false };
+  let send: Promise<SendResult>;
+  // What to make of a send that threw, and of one that gave no answer in time.
+  let unknown: SendResult;
+  let noAnswer: SendResult;
+  if (byText) {
+    const setUp = smsSetUp(env);
+    if (!run.sms || !setUp || !phone) return finish("failed", "not_set_up", true);
+    // It may or may not have gone. Trying again is safe for a text, and only because
+    // of the key below: Telnyx sends one text per key however often it is asked.
+    unknown = SMS_NO_CLEAR_ANSWER;
+    noAnswer = SMS_NO_CLEAR_ANSWER;
+    send = run.sms.send({
+      from: setUp.from,
+      to: phone,
+      text: reminderText({ kind, appUrl: env.APP_BASE_URL }),
+      // This delivery's own id: the same on every try, and never another's.
+      key: delivery.id,
+    });
+  } else {
+    const setUp = emailSetUp(env);
+    if (!run.email || !setUp || !address) return finish("failed", "not_set_up", true);
+
+    const token = encodeURIComponent(person.stopToken);
+    const message = reminderEmail({
+      kind,
+      appUrl: env.APP_BASE_URL,
+      stopUrl: `${env.APP_BASE_URL}/stop-reminders?t=${token}`,
+      postalAddress: setUp.postalAddress,
+      contactEmail: PRIVACY_CONTACT_EMAIL,
+    });
+    // It may or may not have gone, so it is not tried again.
+    unknown = { ok: false, code: "unknown", again: false, gone: false };
+    noAnswer = { ...unknown, code: "no_answer" };
+    send = run.email.send({
+      from: setUp.from,
+      to: address,
+      ...message,
+      // Lets a mail program offer its own "unsubscribe" button, which works with one
+      // request and no sign-in.
+      stopUrl: `${env.APP_BASE_URL}/api/reminders/stop?t=${token}`,
+    });
+  }
+
   let giveUp: ReturnType<typeof setTimeout> | undefined;
   const result = await Promise.race([
-    email
-      .send({
-        from: setUp.from,
-        to: person.email,
-        ...message,
-        // Lets a mail program offer its own "unsubscribe" button, which works with one
-        // request and no sign-in.
-        stopUrl: `${env.APP_BASE_URL}/api/reminders/stop?t=${token}`,
-      })
-      // Thrown rather than answered, or no answer in time: it may or may not have
-      // gone, so it is not tried again.
-      .catch(() => unknown),
+    send.catch(() => unknown),
     new Promise<SendResult>((resolve) => {
       const patience = run.sendTimeout ?? SEND_TIMEOUT;
-      giveUp = setTimeout(() => resolve({ ...unknown, code: "no_answer" }), patience);
+      giveUp = setTimeout(() => resolve(noAnswer), patience);
     }),
   ]);
   clearTimeout(giveUp);
 
   if (result.ok) return finish("sent");
   if (result.gone) {
-    // The address cannot be delivered to. Trying every day would only harm the
-    // standing of the address we send from, so email is switched off and the
-    // settings page says why.
+    // The address or the number cannot be delivered to. Trying every day would only
+    // harm the standing of the address or number we send from, so that route is
+    // switched off and the settings page says why. For a text there are two reasons,
+    // and the page tells them apart: the phone replied STOP, or the number is no good.
+    const off = byText
+      ? {
+          smsOn: false,
+          smsStopped: result.code === "stopped_by_reply" ? "reply" : "undeliverable",
+        }
+      : { emailOn: false, emailStopped: "undeliverable" };
     await db
       .update(reminderSettings)
-      .set({ emailOn: false, emailStopped: "undeliverable", updatedAt: now })
+      .set({ ...off, updatedAt: now })
       .where(eq(reminderSettings.userId, delivery.userId));
-    return finish("failed", "undeliverable");
+    return finish("failed", byText ? result.code : "undeliverable");
   }
   // A refusal of everything is not this reminder's failure: it waits, without using
-  // up its tries, until the sender takes mail again or the reminder is too late.
+  // up its tries, until the sender takes messages again or the reminder is too late.
   if (result.again && (result.halt || delivery.attempts < MAX_REMINDER_ATTEMPTS)) {
     return finish("queued", result.code, result.halt);
   }

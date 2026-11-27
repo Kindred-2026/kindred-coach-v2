@@ -9,6 +9,8 @@ import {
   habits,
   messages,
   morningCheckIns,
+  phoneCodesSent,
+  phones,
   reminderDeliveries,
   reminderSettings,
   reminders,
@@ -163,11 +165,31 @@ export const USER_DATA_TABLES = {
         emailAgreedAt: reminderSettings.emailAgreedAt,
         emailAgreedTo: reminderSettings.emailAgreedTo,
         emailStopped: reminderSettings.emailStopped,
+        smsOn: reminderSettings.smsOn,
+        smsAgreedAt: reminderSettings.smsAgreedAt,
+        smsAgreedTo: reminderSettings.smsAgreedTo,
+        smsStopped: reminderSettings.smsStopped,
         createdAt: reminderSettings.createdAt,
         updatedAt: reminderSettings.updatedAt,
       })
       .from(reminderSettings)
       .where(eq(reminderSettings.userId, userId)),
+  // The number given for text messages and when it was confirmed. The stored form of
+  // a code waiting to be entered is left out: it is a key to confirming the number.
+  phones: (db, userId) =>
+    db
+      .select({ number: phones.number, confirmedAt: phones.confirmedAt })
+      .from(phones)
+      .where(eq(phones.userId, userId)),
+  // When a code was texted at this person's request, kept for a day to limit how many
+  // can be sent. Which number each went to is stored only as a keyed hash, a value of
+  // ours that means nothing to anyone else, so it is left out.
+  phone_codes_sent: (db, userId) =>
+    db
+      .select({ sentAt: phoneCodesSent.sentAt })
+      .from(phoneCodesSent)
+      .where(eq(phoneCodesSent.userId, userId))
+      .orderBy(asc(phoneCodesSent.sentAt)),
   reminders: (db, userId) =>
     db
       .select({

@@ -1,5 +1,14 @@
-import { type Db, reminderDeliveries, reminderSettings, reminders, type User } from "@kindred/db";
+import {
+  type Db,
+  type Phone,
+  phones,
+  reminderDeliveries,
+  reminderSettings,
+  reminders,
+  type User,
+} from "@kindred/db";
 import { and, eq, sql } from "drizzle-orm";
+import { E164_NORTH_AMERICA } from "../../shared/phone.ts";
 import {
   DEFAULT_REMINDER_TIMES,
   EMAIL_AGREEMENT_VERSION,
@@ -7,9 +16,12 @@ import {
   REMINDER_KINDS,
   type ReminderSettings,
   type ReminderTime,
+  SMS_AGREEMENT_VERSION,
+  type SmsReadiness,
 } from "../../shared/reminders.ts";
 import { nextOccurrence } from "../../shared/zone-time.ts";
 import type { Bindings } from "../env.ts";
+import { isTelnyxPublicKey } from "./sms.ts";
 
 /** A value left as it came in wrangler.jsonc, which means nobody has set it. */
 const unset = (value: string | undefined) =>
@@ -41,6 +53,60 @@ export function emailReadiness(
   return { address: user.email, state, postalAddress: setUp?.postalAddress ?? null };
 }
 
+export interface SmsSetUp {
+  apiKey: string;
+  /** The number texts come from. */
+  from: string;
+  /** Telnyx's public key, which webhooks are checked against. */
+  publicKey: string;
+  postalAddress: string;
+}
+
+/**
+ * What the app needs before it may text anyone: the key to Telnyx, the number to send
+ * from, the key that proves a webhook is Telnyx's (without it a reply of STOP could
+ * not be acted on), and a mailing address to show where consent is asked. Null when
+ * any is missing or is not what it should be, and then text messages cannot be
+ * switched on.
+ */
+export function smsSetUp(env: Bindings): SmsSetUp | null {
+  const { TELNYX_API_KEY, SMS_FROM, TELNYX_PUBLIC_KEY, POSTAL_ADDRESS } = env;
+  if (TELNYX_API_KEY === undefined || unset(TELNYX_API_KEY)) return null;
+  if (unset(SMS_FROM) || unset(TELNYX_PUBLIC_KEY) || unset(POSTAL_ADDRESS)) return null;
+  const setUp = {
+    apiKey: TELNYX_API_KEY.trim(),
+    from: SMS_FROM.trim(),
+    publicKey: TELNYX_PUBLIC_KEY.trim(),
+    postalAddress: POSTAL_ADDRESS.trim(),
+  };
+  if (!E164_NORTH_AMERICA.test(setUp.from) || !isTelnyxPublicKey(setUp.publicKey)) return null;
+  return setUp;
+}
+
+/** Whether text-message reminders can be sent for this person, and where they would go. */
+export function smsReadiness(
+  phone: Pick<Phone, "number" | "confirmedAt"> | undefined,
+  env: Bindings,
+): SmsReadiness {
+  const setUp = smsSetUp(env);
+  const number = phone?.number ?? null;
+  const confirmed = phone?.confirmedAt != null;
+  const state = !setUp
+    ? "not_set_up"
+    : number === null
+      ? "no_phone"
+      : !confirmed
+        ? "unconfirmed"
+        : "ready";
+  return {
+    number,
+    confirmed,
+    state,
+    from: setUp?.from ?? null,
+    postalAddress: setUp?.postalAddress ?? null,
+  };
+}
+
 /** A person's settings, or what the page starts from when they have never saved any. */
 export async function readSettings(db: Db, userId: string): Promise<ReminderSettings> {
   const [settings] = await db
@@ -60,6 +126,10 @@ export async function readSettings(db: Db, userId: string): Promise<ReminderSett
       on: settings?.emailOn ?? false,
       stopped: (settings?.emailStopped ?? null) as ReminderSettings["email"]["stopped"],
     },
+    sms: {
+      on: settings?.smsOn ?? false,
+      stopped: (settings?.smsStopped ?? null) as ReminderSettings["sms"]["stopped"],
+    },
   };
 }
 
@@ -72,10 +142,25 @@ export interface SettingsToSave {
     /** The version of the agreement wording the person was shown, when switching on. */
     agreedTo?: string | undefined;
   };
+  /**
+   * Left out by a page that knows nothing of text messages, such as one loaded before
+   * they existed. Text messages are then left exactly as they are.
+   */
+  sms?:
+    | {
+        on: boolean;
+        /** The same, for the text-message wording. */
+        agreedTo?: string | undefined;
+      }
+    | undefined;
 }
 
 /** Why settings were not saved. */
-export type SettingsProblem = "agreement_needed" | "email_unavailable";
+export type SettingsProblem =
+  | "agreement_needed"
+  | "email_unavailable"
+  | "sms_agreement_needed"
+  | "sms_unavailable";
 
 /** 32 random bytes, written as 64 letters and digits so they can sit in a link. */
 function newStopToken(): string {
@@ -89,12 +174,17 @@ function newStopToken(): string {
  * Switching email on is the moment consent is given, so it needs three things: the
  * app able to send, a confirmed address to send to, and the person having been shown
  * the current agreement wording. Leaving it on, or switching it off, needs none.
+ * Text messages are the same, each with its own wording and its own record: the app
+ * able to text, a confirmed phone number, and the current text-message wording. A
+ * save that says nothing about text messages leaves them as they are.
  */
 export async function saveSettings(
   db: Db,
   user: User,
   input: SettingsToSave,
   readiness: EmailReadiness,
+  /** Whether this copy of the app is able to send text messages at all. */
+  canText: boolean,
   now: Date,
 ): Promise<ReminderSettings | SettingsProblem> {
   const problem = await db.transaction(async (tx): Promise<SettingsProblem | null> => {
@@ -119,17 +209,39 @@ export async function saveSettings(
     const agreement = switchingOn
       ? { emailAgreedAt: now, emailAgreedTo: EMAIL_AGREEMENT_VERSION }
       : {};
+
+    const textsOn = input.sms?.on === true && !(existing?.smsOn ?? false);
+    if (textsOn) {
+      // Read under the lock on the person's row: giving, confirming and removing a
+      // number all hold it too, so the number cannot change between this and the save.
+      const [phone] = await tx.select().from(phones).where(eq(phones.userId, user.id));
+      if (!canText || !phone?.confirmedAt) return "sms_unavailable";
+      if (input.sms?.agreedTo !== SMS_AGREEMENT_VERSION) return "sms_agreement_needed";
+    }
+    const texts =
+      input.sms === undefined
+        ? {}
+        : {
+            smsOn: input.sms.on,
+            // Unlike email's, this notice stays until texts are switched back on: after
+            // a reply of STOP the person has something to do first (text START), and the
+            // page must go on saying so however often the times are saved meanwhile.
+            ...(input.sms.on ? { smsStopped: null } : {}),
+            ...(textsOn ? { smsAgreedAt: now, smsAgreedTo: SMS_AGREEMENT_VERSION } : {}),
+          };
+
     const settings = {
       timeZone: input.timeZone,
       emailOn: input.email.on,
       // Whatever switched it off before, the choice is now the person's own again.
       emailStopped: null,
       ...agreement,
+      ...texts,
       updatedAt: now,
     };
     // Two statements rather than one "insert or update": the database checks a new
     // row against the table's rules before it notices the row already exists, and a
-    // row with email on but no record of agreement is refused, as it should be.
+    // row with email or texts on but no record of agreement is refused, as it should be.
     if (existing) {
       await tx.update(reminderSettings).set(settings).where(eq(reminderSettings.userId, user.id));
     } else {

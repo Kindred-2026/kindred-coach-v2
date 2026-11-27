@@ -20,12 +20,14 @@ import {
   type ReminderSettings,
   reminderEmail,
   SENDER_NAME,
+  type SmsReadiness,
 } from "../src/shared/reminders.ts";
 import { instantOf, nextOccurrence, wallTime } from "../src/shared/zone-time.ts";
 import type { EmailSender } from "../src/worker/reminders/email.ts";
 import { deliver, sendDueReminders } from "../src/worker/reminders/run.ts";
 import { HOUSEKEEPING_CRON, REMINDERS_CRON, runScheduled } from "../src/worker/scheduled.ts";
 import type { FakeIdentity } from "./fake-auth0.ts";
+import { SMS_FROM } from "./fake-telnyx.ts";
 import {
   APP_ORIGIN,
   type Browser,
@@ -49,6 +51,7 @@ const MORNING_BY_EMAIL = {
   morning: { on: true, at: "07:30" },
   evening: { on: false, at: "20:00" },
   email: { on: true, agreedTo: EMAIL_AGREEMENT_VERSION },
+  sms: { on: false },
 };
 
 let h: Harness;
@@ -80,7 +83,7 @@ async function errorCode(res: Response): Promise<string> {
   return ((await res.json()) as { error: { code: string } }).error.code;
 }
 
-type Answer = { settings: ReminderSettings; email: EmailReadiness };
+type Answer = { settings: ReminderSettings; email: EmailReadiness; sms: SmsReadiness };
 
 async function read(browser: Browser): Promise<Answer> {
   const res = await browser.request("/api/reminders");
@@ -113,7 +116,7 @@ async function dueAt(kind: ReminderKind = "morning", identity = ALEX): Promise<D
 const after = (moment: Date, minutes: number) => new Date(moment.getTime() + minutes * MINUTE);
 
 /** One run of the reminder job, as if the clock read `now`. */
-const runAt = (now: Date) => runScheduled(h.env, { cron: REMINDERS_CRON, now });
+const runAt = (now: Date) => runScheduled(h.env, { cron: REMINDERS_CRON, now, fetch: h.network });
 
 const deliveries = () => h.db.select().from(reminderDeliveries).orderBy(reminderDeliveries.dueAt);
 
@@ -142,8 +145,16 @@ describe("reminder settings", () => {
         morning: { on: false, at: "08:00" },
         evening: { on: false, at: "20:00" },
         email: { on: false, stopped: null },
+        sms: { on: false, stopped: null },
       },
       email: { address: ALEX.email, state: "ready", postalAddress: POSTAL_ADDRESS },
+      sms: {
+        number: null,
+        confirmed: false,
+        state: "no_phone",
+        from: SMS_FROM,
+        postalAddress: POSTAL_ADDRESS,
+      },
     });
     expect(await h.db.select().from(reminderSettings)).toHaveLength(0);
   });
@@ -160,6 +171,7 @@ describe("reminder settings", () => {
       morning: { on: true, at: "07:30" },
       evening: { on: true, at: "21:15" },
       email: { on: true, stopped: null },
+      sms: { on: false, stopped: null },
     });
     expect((await read(alex)).settings).toEqual(saved.settings);
 
@@ -284,6 +296,9 @@ describe("reminder settings", () => {
       { ...MORNING_BY_EMAIL, timeZone: "" },
       { ...MORNING_BY_EMAIL, evening: undefined },
       { ...MORNING_BY_EMAIL, email: { on: "true" } },
+      { ...MORNING_BY_EMAIL, email: undefined },
+      { ...MORNING_BY_EMAIL, sms: { on: "true" } },
+      { ...MORNING_BY_EMAIL, sms: { agreedTo: "x" } },
       {},
     ];
     for (const settings of bad) {
@@ -744,6 +759,7 @@ describe("the reminder job", () => {
       const counts = await sendDueReminders(h.db, h.env, {
         now: after(due, 1),
         email,
+        sms: null,
         sendTimeout: 30,
       });
       expect(counts, reason).toMatchObject({ failed: 1, put_back: 0, sent: 0 });
@@ -771,7 +787,7 @@ describe("the reminder job", () => {
       .returning();
     if (!waiting) throw new Error("expected a delivery");
     const { cloudflareEmail } = await import("../src/worker/reminders/email.ts");
-    const run = { now, email: cloudflareEmail(h.env.EMAIL) };
+    const run = { now, email: cloudflareEmail(h.env.EMAIL), sms: null };
 
     const outcomes = await Promise.all(
       [1, 2, 3].map(() => deliver(h.db, h.env, run, waiting.id, now)),

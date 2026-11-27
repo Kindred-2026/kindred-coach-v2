@@ -48,6 +48,7 @@ const NEVER_SAVED: Loaded = {
     morning: { on: false, at: "08:00" },
     evening: { on: false, at: "20:00" },
     email: { on: false, stopped: null },
+    sms: { on: false, stopped: null },
   },
   email: READY,
 };
@@ -58,6 +59,7 @@ const BY_EMAIL: Loaded = {
     morning: { on: true, at: "07:30" },
     evening: { on: false, at: "21:00" },
     email: { on: true, stopped: null },
+    sms: { on: false, stopped: null },
   },
   email: READY,
 };
@@ -140,6 +142,7 @@ beforeEach(() => {
         morning: saved.morning,
         evening: saved.evening,
         email: { on: saved.email.on, stopped: null },
+        sms: server.reminders.settings.sms,
       },
     };
     return json(server.reminders);
