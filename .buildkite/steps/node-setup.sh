@@ -11,5 +11,14 @@ if [ "$wanted" != "$found" ]; then
 fi
 
 echo "--- Install pnpm and dependencies"
-npm install --global --no-fund --no-audit "$(node -p 'require("./package.json").packageManager')"
+pnpm_version="$(node -p 'require("./package.json").packageManager')"
+case "$pnpm_version" in
+  pnpm@*) ;;
+  *)
+    echo "^^^ +++"
+    echo "package.json must name the pnpm version in packageManager; it says: $pnpm_version"
+    exit 1
+    ;;
+esac
+npm install --global --no-fund --no-audit "$pnpm_version"
 pnpm install --frozen-lockfile

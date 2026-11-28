@@ -42,7 +42,7 @@ chmod 700 "$ssh_dir"
 )
 unset key
 # BatchMode: fail at once instead of waiting at a prompt nobody can answer.
-export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
+gitlab_ssh="ssh -i $ssh_dir/key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
 
 echo "--- Read every branch and tag from GitHub"
 # Buildkite only fetches the commit it is building. Fetch the rest, and forget any
@@ -52,7 +52,8 @@ git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:ref
 git remote set-head origin --delete || true
 
 echo "+++ Push to GitLab"
-# Explicit branch and tag lists only: no pull-request refs.
-git push --prune "$GITLAB_MIRROR_URL" \
+# Explicit branch and tag lists only: no pull-request refs. The GitLab key is given to
+# this one command, so it is never offered to GitHub by the fetch above.
+GIT_SSH_COMMAND="$gitlab_ssh" git push --prune "$GITLAB_MIRROR_URL" \
   '+refs/remotes/origin/*:refs/heads/*' \
   '+refs/tags/*:refs/tags/*'
