@@ -310,27 +310,114 @@ login domain.
 
 ### 5. Buildkite and GitHub
 
-Buildkite runs the pipeline. It has no pipeline file of its own: it reads the two
-workflow files in `.github/workflows` (Buildkite's "Run GitHub Actions workflows on
-Buildkite", which is a public preview). Those files must stay where they are. Deleting
-or moving them leaves Buildkite with nothing to run: no tests, no deploy, no mirror.
+Buildkite runs `.buildkite/pipeline.yml` for every push, pull request and tag. It has
+three steps:
 
-Switch GitHub's own runner off so that nothing runs twice: in the repository's
-**Settings > Actions > General**, choose **Disable actions**.
+- **Lint, types, tests, build.** The same commands as on your machine, in a Node
+  container beside Postgres 18 (`.buildkite/compose.yaml`). Skipped for tags.
+- **Mirror to GitLab.** Copies every branch and tag ("GitLab mirror" below). Does
+  nothing until `GITLAB_MIRROR_URL` is set.
+- **Deploy to production.** Only for a push to `main`, only after the first step
+  passes, and only once `DEPLOY_ENABLED` is `true`. Applies the migrations, deploys the
+  Worker, then asks the live site whether it and its database answer. Never two at once.
+  A build started by hand in Buildkite does not deploy. To run a failed deploy again,
+  use **Retry** on the step.
 
-**Secrets** go in Buildkite, which does not copy them from GitHub:
-`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DATABASE_MIGRATE_URL` (the
-schema-owner role).
+The commands themselves are the shell files in `.buildkite/steps`.
 
-**Variables** stay in GitHub as repository variables, where Buildkite reads them:
-`APP_BASE_URL`, then `DEPLOY_ENABLED` = `true` once everything above is in place. Until
-then pushes to `main` are tested but not deployed.
+GitHub shows one result for the whole build. A failed mirror therefore marks the build
+failed even when the checks passed; it does not hold up the deploy.
 
-The deploy job names a GitHub environment, `production`. Add yourself to it as a
-required reviewer if you want to approve each deploy; Buildkite turns that into a step
-that waits to be unblocked. Do not give the environment a wait timer, a deployment
-branch rule or a custom protection rule: Buildkite refuses to run the job with any of
-those.
+**Moving over from the earlier arrangement.** Until now Buildkite had no file of its own
+and ran the two workflow files in `.github/workflows`. That keeps working, untouched,
+until you do the steps below. Buildkite documents no way to turn a pipeline of that kind
+into an ordinary one, so make a second pipeline and retire the first:
+
+1. Merge the change that adds `.buildkite/pipeline.yml` into `main` first. The new
+   pipeline reads that file from the commit it is building, so a build of any commit
+   without it fails at once. Branches made earlier fail in the new pipeline until `main`
+   is merged into them; the old pipeline still checks them in the meantime.
+2. In Buildkite choose **New pipeline** and this repository. On the setup page choose
+   **Configure Buildkite pipeline**, not "Run GitHub Actions workflows on Buildkite".
+   Give it a name the old pipeline does not have, check the code out using HTTPS, and
+   add the webhook to the repository as the page asks.
+3. Put this in the pipeline's **Steps**. The four values are plain settings, not
+   secrets; leave one empty until you have it.
+
+   ```yaml
+   env:
+     DEPLOY_ENABLED: "false"
+     APP_BASE_URL: ""
+     GITLAB_MIRROR_URL: ""
+     GITLAB_KNOWN_HOSTS: ""
+
+   steps:
+     - label: ":pipeline: Upload the pipeline"
+       command: buildkite-agent pipeline upload
+   ```
+
+4. In the pipeline's **Settings > GitHub**: build branches, build pull requests (leave
+   "skip when the pull request has an existing build" on), build tags, and leave builds
+   from forks off. In **Settings > Builds**: cancel intermediate builds, with the branch
+   filter `!main`, so a newer push replaces an older run everywhere except `main`.
+5. **Secrets** are Buildkite secrets (**Agents**, the cluster, **Secrets**). Buildkite
+   does not copy them from GitHub:
+   `DATABASE_MIGRATE_URL` (the schema-owner role), `CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`, and `GITLAB_MIRROR_SSH_KEY` for the mirror. If some already
+   exist from the old pipeline, check that each has exactly that name (the old pipeline
+   may have stored the first three with `PRODUCTION_` in front) and that its access
+   policy lets the new pipeline read it. Limit the first three to this pipeline and the
+   `main` branch:
+
+   ```yaml
+   - pipeline_slug: "THE-NEW-PIPELINE"
+     build_branch: "main"
+   ```
+
+6. Push a branch made from `main` after step 1. The first two steps should run and pass.
+   Each container step prints "No pre-built image found" near its start; that is
+   expected.
+7. Retire the old pipeline once the pull requests that were open before step 1 are
+   merged or have `main` merged into them. If GitHub requires status checks on `main`,
+   swap the old names for `buildkite/THE-NEW-PIPELINE` first. Then delete the old
+   pipeline in Buildkite, delete `.github/workflows/ci.yml` and `mirror.yml`, and take
+   the `github-actions` entry out of `.github/dependabot.yml`. The repository variables
+   and the `production` environment in GitHub are no longer read and can go too.
+8. Only then set `APP_BASE_URL` and `DEPLOY_ENABLED: "true"` in the Steps from step 3,
+   once the other hosted services in this guide are set up. Until then pushes to
+   `main` are tested but not deployed. Do not switch it on while the old pipeline still
+   exists, or both would deploy.
+
+Keep GitHub's own runner off (the repository's **Settings > Actions > General >
+Disable actions**), so nothing runs twice.
+
+The steps name two of the queues Buildkite creates with every organisation:
+`linux-medium` for the checks and the deploy (the size the old pipeline used), and the
+default queue for the rest. Buildkite's free plan has only the small size: there,
+change both `queue: linux-medium` lines to `linux-small`.
+
+To approve each deploy by hand, add a `block` step to `.buildkite/pipeline.yml` with the
+same `if` as the deploy step and `depends_on: check`, and add its `key` to the deploy
+step's `depends_on`, beside `check`.
+
+**Not yet checked.** This pipeline was written from Buildkite's documentation and the
+plugin's source; the step scripts were run here against stand-ins. It has not run on
+Buildkite. The first runs will show whether:
+
+- the container sees the checked-out code. If not, the first step fails at once, unable
+  to find `.buildkite/steps/check.sh`.
+- the mirror step can read every branch from GitHub with the access Buildkite's
+  checkout leaves behind, and has `ssh`.
+- the deploy step appears on a push to `main` once `DEPLOY_ENABLED` is `"true"`. It
+  relies on the step's `if` seeing a value set in the pipeline's Steps. If the step
+  never appears, that is the place to look.
+- the checks finish inside their 15 minutes. Nothing is kept between runs, so each one
+  downloads the images and every package.
+- **Rebuild** on an old build of `main` would deploy that old commit. Buildkite does not
+  say what it records for a rebuild, so until this is known, do not use it on `main`.
+
+If a deploy passes its last check ("Check the live site and its database answer") and
+the step then fails while cleaning up its containers, the deploy itself went through.
 
 ### 6. GitLab mirror
 
@@ -340,13 +427,23 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 2. Generate a key pair: `ssh-keygen -t ed25519 -f gitlab_mirror -N ""`.
 3. In GitLab, add `gitlab_mirror.pub` as a **deploy key with write access**, and allow
    it to push to the protected `main` branch.
-4. In Buildkite, add the private key as the secret `GITLAB_MIRROR_SSH_KEY`. In GitHub,
-   set the repository variables `GITLAB_MIRROR_URL` (for example
-   `git@gitlab.com:GROUP/kindred-coach-v2.git`) and `GITLAB_KNOWN_HOSTS` (the output of `ssh-keyscan gitlab.com`, after checking it
-   against the fingerprints GitLab publishes).
+4. In Buildkite, add the private key as the secret `GITLAB_MIRROR_SSH_KEY`. In the
+   pipeline's Steps ("Buildkite and GitHub" above), set `GITLAB_MIRROR_URL` (for example
+   `git@gitlab.com:GROUP/kindred-coach-v2.git`) and `GITLAB_KNOWN_HOSTS` (the output of
+   `ssh-keyscan gitlab.com`, after checking it against the fingerprints GitLab
+   publishes). It has several lines, so write it as a block:
+
+   ```yaml
+   GITLAB_KNOWN_HOSTS: |
+     gitlab.com ssh-ed25519 AAAA...
+     gitlab.com ssh-rsa AAAA...
+   ```
+
 5. Delete the local key files.
 
-Never commit to GitLab directly: the next mirror run overwrites it.
+Never commit to GitLab directly: the next mirror run overwrites it. A branch or tag
+deleted on GitHub disappears from GitLab at the next build of anything, not straight
+away.
 
 ### 7. Linear
 
