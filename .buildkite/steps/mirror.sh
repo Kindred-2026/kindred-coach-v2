@@ -3,7 +3,8 @@
 #
 # GitHub is the source of truth. GitLab receives an exact copy and should be treated as
 # read-only: anything pushed there directly is overwritten, and a branch or tag deleted
-# on GitHub is deleted on GitLab by the next run. Deleting does not start a run itself.
+# on GitHub is deleted on GitLab by the next run. Runs happen only for builds of main
+# (see .buildkite/pipeline.yml for why), so other branches follow when main next moves.
 set -euo pipefail
 
 if [ -z "${GITLAB_MIRROR_URL:-}" ]; then

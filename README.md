@@ -315,8 +315,8 @@ three steps:
 
 - **Lint, types, tests, build.** The same commands as on your machine, in a Node
   container beside Postgres 18 (`.buildkite/compose.yaml`). Skipped for tags.
-- **Mirror to GitLab.** Copies every branch and tag ("GitLab mirror" below). Does
-  nothing until `GITLAB_MIRROR_URL` is set.
+- **Mirror to GitLab.** Only for builds of `main`. Copies every branch and tag ("GitLab
+  mirror" below). Does nothing until `GITLAB_MIRROR_URL` is set.
 - **Deploy to production.** Only for a push to `main`, only after the first step
   passes, and only once `DEPLOY_ENABLED` is `true`. Applies the migrations, deploys the
   Worker, then asks the live site whether it and its database answer. Never two at once.
@@ -325,8 +325,13 @@ three steps:
 
 The commands themselves are the shell files in `.buildkite/steps`.
 
-GitHub shows one result for the whole build. A failed mirror therefore marks the build
-failed even when the checks passed; it does not hold up the deploy.
+GitHub shows one result for the whole build. On `main`, a failed mirror therefore marks
+the build failed even when the checks passed; it does not hold up the deploy.
+
+Each step runs the files of the commit being built, so a pull request can change what
+its own build does. That is why the mirror and the deploy run only for `main`, and why
+every secret below should be readable only by builds of `main`: the access policy is
+what stops a changed pipeline file on another branch from asking for one.
 
 **Moving over from the earlier arrangement.** Until now Buildkite had no file of its own
 and ran the two workflow files in `.github/workflows`. That keeps working, untouched,
@@ -366,17 +371,17 @@ into an ordinary one, so make a second pipeline and retire the first:
    `CLOUDFLARE_ACCOUNT_ID`, and `GITLAB_MIRROR_SSH_KEY` for the mirror. If some already
    exist from the old pipeline, check that each has exactly that name (the old pipeline
    may have stored the first three with `PRODUCTION_` in front) and that its access
-   policy lets the new pipeline read it. Limit the first three to this pipeline and the
-   `main` branch:
+   policy lets the new pipeline read it. Limit all four to this pipeline and the `main`
+   branch:
 
    ```yaml
    - pipeline_slug: "THE-NEW-PIPELINE"
      build_branch: "main"
    ```
 
-6. Push a branch made from `main` after step 1. The first two steps should run and pass.
-   Each container step prints "No pre-built image found" near its start; that is
-   expected.
+6. Push a branch made from `main` after step 1. The checks should run and pass; the
+   mirror first runs on the next push to `main`. Each container step prints "No
+   pre-built image found" near its start; that is expected.
 7. Retire the old pipeline once the pull requests that were open before step 1 are
    merged or have `main` merged into them. If GitHub requires status checks on `main`,
    swap the old names for `buildkite/THE-NEW-PIPELINE` first. Then delete the old
@@ -421,7 +426,8 @@ the step then fails while cleaning up its containers, the deploy itself went thr
 
 ### 6. GitLab mirror
 
-GitHub is the source of truth; GitLab gets a copy of every branch and tag on each push.
+GitHub is the source of truth; GitLab gets a copy of every branch and tag each time
+`main` is built.
 
 1. Create an empty GitLab project.
 2. Generate a key pair: `ssh-keygen -t ed25519 -f gitlab_mirror -N ""`.
@@ -441,9 +447,12 @@ GitHub is the source of truth; GitLab gets a copy of every branch and tag on eac
 
 5. Delete the local key files.
 
-Never commit to GitLab directly: the next mirror run overwrites it. A branch or tag
-deleted on GitHub disappears from GitLab at the next build of anything, not straight
-away.
+Never commit to GitLab directly: the next mirror run overwrites it.
+
+The mirror runs when `main` is built, and each run copies everything. So a new branch or
+tag reaches GitLab, and a deleted one disappears from it, the next time `main` moves,
+not straight away. To copy sooner, start a build of `main` by hand in Buildkite (**New
+build**); that runs the checks and the mirror, and does not deploy.
 
 ### 7. Linear
 

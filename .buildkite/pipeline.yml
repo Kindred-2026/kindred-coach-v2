@@ -29,6 +29,12 @@ steps:
 
   - label: ":gitlab: Mirror to GitLab"
     key: mirror
+    # Only for builds of main. The script that runs is the one in the commit being
+    # built, and it holds a key that can write to GitLab, so a pull request must not be
+    # able to run its own version of it. Every run copies all branches and tags, so the
+    # others reach GitLab the next time main moves. The key's access policy in Buildkite
+    # should name main too (see the README); that, not this line, is the real lock.
+    if: build.branch == "main" && build.tag == null
     # Runs on the build machine itself, not in a container: only there does git hold
     # the credentials to read every branch of the GitHub repository.
     timeout_in_minutes: 10
