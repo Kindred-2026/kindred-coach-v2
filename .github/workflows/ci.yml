@@ -1,6 +1,6 @@
-# Buildkite runs this file. GitHub Actions should be switched off for the repository.
-# Buildkite only finds it here, so do not move or delete it (see the README,
-# "Buildkite and GitHub"). Secrets come from Buildkite, variables from GitHub.
+# Being replaced by .buildkite/pipeline.yml. Until the new Buildkite pipeline is set up
+# (see the README, "Buildkite and GitHub"), the old one still runs this file, so leave
+# it here until then and delete it afterwards. GitHub Actions stays switched off.
 name: CI
 
 on:
