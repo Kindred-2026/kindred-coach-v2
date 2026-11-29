@@ -36,6 +36,20 @@
       "when": 1795706745302,
       "tag": "0004_check_ins",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795792427262,
+      "tag": "0005_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795804900051,
+      "tag": "0006_text_messages",
+      "breakpoints": true
     }
   ]
 }

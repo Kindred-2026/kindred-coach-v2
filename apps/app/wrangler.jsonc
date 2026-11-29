@@ -18,8 +18,9 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // Replace with the id printed when the Hyperdrive config is created (see README).
-      "id": "00000000000000000000000000000000",
+      // The Hyperdrive config "kindred-coach-v2": the PlanetScale database, reached with
+      // the app's own role (it can read and write rows, and nothing else). Not a secret.
+      "id": "488427ffe7e945d3accfd735dd07611e",
       // Used by `pnpm dev`. Matches compose.yaml; not a secret.
       "localConnectionString": "postgres://kindred:kindred@localhost:5432/kindred"
     }
@@ -29,16 +30,46 @@
     // Replace both with the real values (see README).
     "APP_BASE_URL": "https://app.example.com",
     "AUTH0_DOMAIN": "example.ca.auth0.com",
-    "AUTH0_CLIENT_ID": "replace-me"
+    "AUTH0_CLIENT_ID": "replace-me",
+    // Reminder emails. Until both are real, email reminders cannot be switched on.
+    // EMAIL_FROM: an address on the domain set up in Cloudflare Email Sending.
+    // POSTAL_ADDRESS: the business's mailing address on one line; it goes in every email.
+    "EMAIL_FROM": "replace-me",
+    "POSTAL_ADDRESS": "replace-me",
+    // Reminder text messages, sent through Telnyx. Until both are real, and the secret
+    // TELNYX_API_KEY is set, and POSTAL_ADDRESS above is real, text messages cannot be
+    // switched on. They cannot be switched on under `pnpm dev` at all (see below).
+    // SMS_FROM: the verified toll-free number texts come from, as "+1" and ten digits.
+    // TELNYX_PUBLIC_KEY: the public key shown in the Telnyx portal (base64). It proves
+    // that a call to /api/telnyx/webhook came from Telnyx.
+    "SMS_FROM": "replace-me",
+    "TELNYX_PUBLIC_KEY": "replace-me"
   },
 
+  // Cloudflare Email Sending. Sends the reminder emails and nothing else.
+  "send_email": [{ "name": "EMAIL" }],
+
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
+  // TELNYX_API_KEY is a secret too, set the same way, but it is left out of this list
+  // on purpose: the app must deploy without it, with text messages simply unavailable.
+  // Being left out has a second effect, also wanted: `pnpm dev` reads from .dev.vars
+  // only the names listed here or under "vars", so it never reads TELNYX_API_KEY, and
+  // text messages cannot be switched on locally. A local copy would share the
+  // production sending number: it could text real phones, and a reply of STOP would
+  // reach production. Text messages are tried out in production (README, "6. Telnyx").
   "secrets": { "required": ["AUTH0_CLIENT_SECRET", "SESSION_SECRET", "ANTHROPIC_API_KEY"] },
 
-  // Hourly housekeeping (expired sessions).
-  "triggers": { "crons": ["17 * * * *"] },
+  // Every five minutes: reminders that have come due. Hourly: housekeeping (expired
+  // sessions, unfinished account deletions, old reminder records, and day-old records
+  // of codes texted to phones, which the privacy page promises are kept about a day).
+  // The two strings are matched in src/worker/scheduled.ts; a test fails if they
+  // drift apart.
+  "triggers": { "crons": ["*/5 * * * *", "17 * * * *"] },
 
-  // Logs hold ids and codes only; see src/worker/log.ts.
+  // The app's own log lines hold ids and codes only; see src/worker/log.ts. Cloudflare
+  // also records each request with its address, and the address of a reminder's stop
+  // link contains that link's value, which can only switch email reminders off (see
+  // "Logs carry ids and codes only" in the README).
   "observability": { "enabled": true },
   "upload_source_maps": true
 }

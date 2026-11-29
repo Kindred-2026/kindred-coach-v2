@@ -10,6 +10,12 @@ import type {
   ProgressRange,
 } from "../shared/checkins.ts";
 import { CONSENT_VERSION } from "../shared/legal.ts";
+import type {
+  EmailReadiness,
+  ReminderSettings,
+  ReminderTime,
+  SmsReadiness,
+} from "../shared/reminders.ts";
 import type { AppType } from "../worker/app.ts";
 import { forgetEverythingKept } from "./kept-draft.ts";
 
@@ -262,4 +268,88 @@ export async function fetchProgress(today: string, days: ProgressRange): Promise
   const res = await api.api.progress.$get({ query: { today, days: String(days) } });
   if (res.status !== 200) throw await toApiError(res);
   return (await res.json()).progress;
+}
+
+/*
+ * Reminders.
+ */
+
+/**
+ * A person's reminder settings, and whether email and text messages can be sent for
+ * their account.
+ */
+export interface Reminders {
+  settings: ReminderSettings;
+  email: EmailReadiness;
+  sms: SmsReadiness;
+}
+
+export async function fetchReminders(): Promise<Reminders> {
+  const res = await api.api.reminders.$get();
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+export async function saveReminders(settings: {
+  /** The zone the times are in. */
+  timeZone: string;
+  morning: ReminderTime;
+  evening: ReminderTime;
+  /** `agreedTo` is the version of the wording the person ticked, when switching email on. */
+  email: { on: boolean; agreedTo?: string };
+  /**
+   * The same for text messages. Always sent, so that a save says what it means for them.
+   * `number` goes with `agreedTo`: the mobile number the wording named, as the server
+   * gave it.
+   */
+  sms: { on: boolean; agreedTo?: string; number?: string };
+}): Promise<Reminders> {
+  const res = await api.api.reminders.$put({ json: settings });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/*
+ * The phone number for text messages. Each of these acts at once and answers with
+ * everything the Reminders page shows, as it now stands. The number and the code travel
+ * in the body of the request, never in its address: addresses are written into logs.
+ */
+
+/**
+ * Stores a number as the person's, not yet confirmed, and texts a code to it. Sent
+ * again with the same number, it texts a new code and the old one stops working.
+ */
+export async function givePhoneNumber(number: string): Promise<Reminders> {
+  const res = await api.api.reminders.phone.$put({ json: { number } });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/** Confirms the number with the code that was texted to it. */
+export async function confirmPhoneNumber(code: string): Promise<Reminders> {
+  const res = await api.api.reminders.phone.confirm.$post({ json: { code } });
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/** Removes the number, which also switches text message reminders off. */
+export async function removePhoneNumber(): Promise<Reminders> {
+  const res = await api.api.reminders.phone.$delete();
+  if (res.status !== 200) throw await toApiError(res);
+  return res.json();
+}
+
+/**
+ * Switches email reminders off for whoever was sent the link this value came in. Works
+ * without being signed in. Call it only when the person has pressed the button: mail
+ * scanners open every link in a message, and opening one must change nothing.
+ */
+export async function stopReminderEmails(token: string): Promise<void> {
+  // Sent without saying which page it came from: that page's address holds the value
+  // from the link, and a request's Referer is written into the hosting company's logs.
+  const res = await api.api.reminders.stop.$post(
+    { query: { t: token } },
+    { init: { referrerPolicy: "no-referrer" } },
+  );
+  if (res.status !== 200) throw await toApiError(res);
 }

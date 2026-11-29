@@ -7,5 +7,5 @@ const app = createApp();
 // fails the type check if a binding the code needs is missing from the config.
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
-  scheduled: (_controller, env, ctx) => ctx.waitUntil(runScheduled(env)),
+  scheduled: (controller, env, ctx) => ctx.waitUntil(runScheduled(env, { cron: controller.cron })),
 } satisfies ExportedHandler<Env>;

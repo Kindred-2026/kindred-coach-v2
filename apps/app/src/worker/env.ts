@@ -1,5 +1,6 @@
 import type { Db, User } from "@kindred/db";
 import type { Context } from "hono";
+import type { EmailBinding } from "./reminders/email.ts";
 
 /** Everything the Worker reads from its environment. Declared in wrangler.jsonc. */
 export interface Bindings {
@@ -13,6 +14,25 @@ export interface Bindings {
   SESSION_SECRET: string;
   /** Anthropic API key. Used only for the coach's replies and the safety screen. */
   ANTHROPIC_API_KEY: string;
+  /** Cloudflare Email Sending. Used only for the reminders a person switched on. */
+  EMAIL: EmailBinding;
+  /** The address reminders are sent from, on a domain set up for sending. */
+  EMAIL_FROM: string;
+  /**
+   * The sender's mailing address, one line. Anti-spam law wants it in every email, and
+   * wherever a person is asked to agree to emails or text messages.
+   */
+  POSTAL_ADDRESS: string;
+  /**
+   * Telnyx API key. Used only to text a reminder a person switched on, or the code that
+   * confirms their number. Optional: the app deploys and runs without it, and text
+   * messages then cannot be switched on.
+   */
+  TELNYX_API_KEY?: string;
+  /** The toll-free number texts are sent from, as "+1" and ten digits. */
+  SMS_FROM: string;
+  /** Telnyx's public key, which proves a webhook came from Telnyx: 32 bytes in base64. */
+  TELNYX_PUBLIC_KEY: string;
 }
 
 export interface Variables {

@@ -8,3 +8,15 @@ AUTH0_CLIENT_SECRET=
 SESSION_SECRET=
 # From the Claude Console. Use a key from a development workspace with a low spend limit.
 ANTHROPIC_API_KEY=
+# Reminder emails. Leave both out and email reminders simply cannot be switched on.
+# With both set, `pnpm dev` pretends to send and nothing leaves your machine. The
+# terminal shows who each message is from and to, its subject, and the paths of two
+# files holding its text and its HTML. The links are in those files.
+EMAIL_FROM=
+POSTAL_ADDRESS=
+# Reminder text messages (Telnyx) have no values here, on purpose. They cannot be
+# switched on under `pnpm dev`: it does not read TELNYX_API_KEY from this file, because
+# that name is listed neither under "vars" nor under "secrets.required" in
+# wrangler.jsonc. A local copy would share the production sending number, so it could
+# text real phones, and a reply of STOP would reach production. Text messages are tried
+# out in production with a phone of your own (README, "6. Telnyx").

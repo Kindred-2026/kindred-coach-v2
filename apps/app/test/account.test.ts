@@ -277,8 +277,24 @@ describe("every table that holds a person's data", () => {
     `);
     const tables = referencing.rows.map((r) => r.table).sort();
     expect(tables).toEqual(Object.keys(USER_DATA_TABLES).sort());
-    // "c" is ON DELETE CASCADE: the rows go when the user goes.
-    for (const row of referencing.rows) expect(row.on_delete, row.table).toBe("c");
+    // "c" is ON DELETE CASCADE: the rows go when the user goes. The one exception is
+    // the count of codes texted, which must outlast the account for its day, or
+    // deleting an account would be a way to text a phone without limit. Its rows lose
+    // the account ("n" is ON DELETE SET NULL) and hold nothing else about a person:
+    // a time and a keyed hash of a number.
+    for (const row of referencing.rows) {
+      expect(row.on_delete, row.table).toBe(row.table === "phone_codes_sent" ? "n" : "c");
+    }
+    const kept = await h.db.execute<{ column: string }>(sql`
+      select column_name::text as "column" from information_schema.columns
+      where table_schema = 'public' and table_name = 'phone_codes_sent'
+    `);
+    expect(kept.rows.map((r) => r.column).sort()).toEqual([
+      "id",
+      "number_key",
+      "sent_at",
+      "user_id",
+    ]);
 
     // A table that names a user without that link would escape both checks above.
     const named = await h.db.execute<{ table: string }>(sql`

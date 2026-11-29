@@ -13,6 +13,8 @@ import { chatRoutes } from "./routes/chat.ts";
 import { dayRoutes, habitRoutes, historyRoutes, progressRoutes } from "./routes/checkins.ts";
 import { consentRoutes } from "./routes/consent.ts";
 import { meRoutes } from "./routes/me.ts";
+import { reminderRoutes, STOP_PATH } from "./routes/reminders.ts";
+import { TELNYX_WEBHOOK_PATH, telnyxRoutes } from "./routes/telnyx.ts";
 
 export type AppOptions = AuthOptions;
 
@@ -46,12 +48,16 @@ export function createApp(options: AppOptions = {}) {
     .route("/days", dayRoutes(auth.requireUser))
     .route("/habits", habitRoutes(auth.requireUser))
     .route("/history", historyRoutes(auth.requireUser))
-    .route("/progress", progressRoutes(auth.requireUser));
+    .route("/progress", progressRoutes(auth.requireUser))
+    .route("/reminders", reminderRoutes({ requireUser: auth.requireUser, fetch: network }))
+    .route("/telnyx", telnyxRoutes());
 
   const app = new Hono<AppEnv>()
     .use(requestContext)
     .use(secureHeaders())
-    .use(sameOriginOnly(["/auth/backchannel-logout"]))
+    // Called by Auth0's servers, by mail programs acting on an unsubscribe link, and
+    // by Telnyx when a phone replies to a text.
+    .use(sameOriginOnly(["/auth/backchannel-logout", STOP_PATH, TELNYX_WEBHOOK_PATH]))
     .use(dbMiddleware)
     .route("/auth", auth.routes)
     .route("/api", api);
