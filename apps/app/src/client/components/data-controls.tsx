@@ -46,7 +46,8 @@ export function DeleteAccount() {
       <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
         Everything saved in your account is removed from our database straight away, and your
         sign-in is removed too. This cannot be undone. Copies held in backups disappear as those
-        backups expire.
+        backups expire. If a code was texted to a mobile number in the last day, a record of when,
+        not tied to your account, stays for about a day; the privacy page says why.
       </p>
       <label htmlFor={inputId} className="mt-3 block text-sm">
         Type {CONFIRM_WORD} to confirm

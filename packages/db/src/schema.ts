@@ -329,6 +329,207 @@ export const habitChecks = pgTable(
   ],
 );
 
+/**
+ * How a person has asked to be reminded: one row each, created the first time they
+ * save reminder settings. The times themselves are in `reminders`.
+ */
+export const reminderSettings = pgTable(
+  "reminder_settings",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // The IANA zone the reminder times are in: the zone of the person's device the
+    // first time they saved, changed afterwards only when they choose to move their
+    // reminders to the zone their device is now in. Reminders are the one thing the
+    // server times by a stored zone, because no device is present when they are sent.
+    timeZone: text("time_zone").notNull(),
+    emailOn: boolean("email_on").notNull().default(false),
+    // When they last switched email reminders on, and which wording they agreed to.
+    // This is the record of consent that anti-spam law asks the sender to keep.
+    emailAgreedAt: timestamptz("email_agreed_at"),
+    emailAgreedTo: text("email_agreed_to"),
+    // Set when email reminders were switched off other than on the settings page:
+    // by the link in an email, or by us because the address could not be delivered to.
+    emailStopped: text("email_stopped"),
+    // The unguessable value in each email's unsubscribe link: 64 hexadecimal
+    // characters. Not a password: it can only switch email reminders off.
+    stopToken: text("stop_token").notNull().unique(),
+    // Text messages, kept the same way as email: whether they are on, when the person
+    // last switched them on and which wording they agreed to, and why they were
+    // switched off if not on the settings page: the phone replied STOP (`reply`), or
+    // the number could not be delivered to (`undeliverable`).
+    smsOn: boolean("sms_on").notNull().default(false),
+    smsAgreedAt: timestamptz("sms_agreed_at"),
+    smsAgreedTo: text("sms_agreed_to"),
+    smsStopped: text("sms_stopped"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("reminder_settings_time_zone_check", sql`char_length(${t.timeZone}) between 1 and 64`),
+    check(
+      "reminder_settings_email_stopped_check",
+      sql`${t.emailStopped} in ('link', 'undeliverable')`,
+    ),
+    // Email can only be on with a record of when it was agreed to.
+    check(
+      "reminder_settings_email_agreed_check",
+      sql`not ${t.emailOn} or (${t.emailAgreedAt} is not null and ${t.emailAgreedTo} is not null)`,
+    ),
+    check("reminder_settings_stop_token_check", sql`char_length(${t.stopToken}) >= 32`),
+    check(
+      "reminder_settings_sms_stopped_check",
+      sql`${t.smsStopped} in ('reply', 'undeliverable')`,
+    ),
+    // Text messages can only be on with a record of when they were agreed to.
+    check(
+      "reminder_settings_sms_agreed_check",
+      sql`not ${t.smsOn} or (${t.smsAgreedAt} is not null and ${t.smsAgreedTo} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * The mobile number a person gave for text-message reminders: one row each, deleted
+ * when they remove the number. A number is used only once the person has typed in the
+ * code texted to it (`confirmed_at`). Not unique on the number: two accounts may share
+ * a phone.
+ *
+ * The code itself is never stored, only a keyed hash of it, with when it stops working
+ * and how many wrong tries it has had.
+ */
+export const phones = pgTable(
+  "phones",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // "+1" and ten digits.
+    number: text().notNull(),
+    confirmedAt: timestamptz("confirmed_at"),
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamptz("code_expires_at"),
+    codeTries: integer("code_tries").notNull().default(0),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("phones_number_check", sql`${t.number} ~ '^\\+1[2-9][0-9]{9}$'`),
+    // A code always has a time it stops working.
+    check("phones_code_check", sql`(${t.codeHash} is null) = (${t.codeExpiresAt} is null)`),
+    index("phones_number_idx").on(t.number),
+  ],
+);
+
+/**
+ * One row for every code texted to confirm a phone number: who asked, and when. It is
+ * what limits how many codes one person can ask for, and how many any one phone can be
+ * sent whoever asks. Rows are deleted after a day by the hourly housekeeping.
+ *
+ * Kept apart from `phones` so that removing a number, or giving another, does not
+ * start the limits afresh: that could be used to text somebody else's phone without
+ * end. So that a removed number is not kept here either, `number_key` is a keyed hash
+ * of the number the code went to, never the number.
+ *
+ * For the same reason a row outlasts the account that asked. This is the one table
+ * whose rows are not deleted with the user: `user_id` is emptied instead, and what is
+ * left for the rest of its day is a time and that keyed hash, tied to nobody. Were the
+ * rows deleted, someone could have three codes sent to a phone, delete the account,
+ * make another and begin again.
+ */
+export const phoneCodesSent = pgTable(
+  "phone_codes_sent",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    numberKey: text("number_key").notNull(),
+    sentAt: timestamptz("sent_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("phone_codes_sent_user_id_sent_at_idx").on(t.userId, t.sentAt),
+    index("phone_codes_sent_number_key_sent_at_idx").on(t.numberKey, t.sentAt),
+  ],
+);
+
+/**
+ * One row per kind of reminder a person has set a time for. `nextAt` is the exact
+ * moment the next one is due, worked out from `at` in the person's zone; it is null
+ * while the reminder is off. The scheduled job reads only this column to find its work.
+ */
+export const reminders = pgTable(
+  "reminders",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text().notNull(),
+    // Clock time, "HH:MM", in the zone held in `reminder_settings`.
+    at: text().notNull(),
+    on: boolean().notNull().default(false),
+    nextAt: timestamptz("next_at"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.kind] }),
+    check("reminders_kind_check", sql`${t.kind} in ('morning', 'evening')`),
+    check("reminders_at_check", sql`${t.at} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check("reminders_next_at_check", sql`${t.on} = (${t.nextAt} is not null)`),
+    index("reminders_next_at_idx").on(t.nextAt).where(sql`${t.nextAt} is not null`),
+  ],
+);
+
+/**
+ * Every reminder the app decided to send, and what became of it. A row is written
+ * before anything is sent, so the same reminder is never sent twice, and each row is
+ * kept for a while so a person can see what they were sent. The one exception: a row
+ * still waiting is removed when the person changes that reminder's time or switches it
+ * off, so nothing goes out for the old time. A text that has been tried is not
+ * removed even then, because it may already have gone: it is marked `skipped` with
+ * the reason `changed`, and so goes on holding its day.
+ *
+ * `status`: `queued` (waiting to be sent), `sending` (handed to the sender; if the app
+ * stopped at that moment it is written off as failed 15 minutes later and never sent
+ * again), `sent`, `skipped` (not needed, for example the check-in was already done),
+ * `failed` and `missed` (not sent in time). `reason` is a short code, never text from
+ * a person or a provider.
+ */
+export const reminderDeliveries = pgTable(
+  "reminder_deliveries",
+  {
+    id: uuid().primaryKey().default(sql`uuidv7()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text().notNull(),
+    // The calendar day, in the person's zone, that the reminder was for.
+    day: date({ mode: "string" }).notNull(),
+    channel: text().notNull(),
+    dueAt: timestamptz("due_at").notNull(),
+    status: text().notNull().default("queued"),
+    reason: text(),
+    attempts: integer().notNull().default(0),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // At most one of each kind, on each day, by each route: the guard against repeats.
+    unique("reminder_deliveries_once_key").on(t.userId, t.kind, t.day, t.channel),
+    check("reminder_deliveries_kind_check", sql`${t.kind} in ('morning', 'evening')`),
+    check("reminder_deliveries_channel_check", sql`${t.channel} in ('email', 'sms')`),
+    check(
+      "reminder_deliveries_status_check",
+      sql`${t.status} in ('queued', 'sending', 'sent', 'skipped', 'failed', 'missed')`,
+    ),
+    check("reminder_deliveries_reason_check", sql`${t.reason} ~ '^[a-z_]{1,40}$'`),
+    index("reminder_deliveries_unfinished_idx")
+      .on(t.dueAt)
+      .where(sql`${t.status} in ('queued', 'sending')`),
+    index("reminder_deliveries_created_at_idx").on(t.createdAt),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
@@ -337,3 +538,7 @@ export type MorningCheckIn = typeof morningCheckIns.$inferSelect;
 export type EveningReflection = typeof eveningReflections.$inferSelect;
 export type GratitudeEntry = typeof gratitudeEntries.$inferSelect;
 export type Habit = typeof habits.$inferSelect;
+export type ReminderSettings = typeof reminderSettings.$inferSelect;
+export type Phone = typeof phones.$inferSelect;
+export type Reminder = typeof reminders.$inferSelect;
+export type ReminderDelivery = typeof reminderDeliveries.$inferSelect;

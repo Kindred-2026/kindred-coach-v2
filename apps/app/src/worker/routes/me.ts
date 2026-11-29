@@ -4,18 +4,10 @@ import { eq, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { isOnboarded } from "../../shared/legal.ts";
+import { isTimeZone } from "../../shared/zone-time.ts";
 import type { AppEnv } from "../env.ts";
 import { errorResponse } from "../errors.ts";
 import { requireOnboarded } from "../middleware/require-onboarded.ts";
-
-function isTimeZone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-CA", { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const updateMe = z
   .object({
