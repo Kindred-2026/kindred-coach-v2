@@ -35,8 +35,8 @@
     // Reminder emails. Until both are real, email reminders cannot be switched on.
     // EMAIL_FROM: an address on the domain set up in Cloudflare Email Sending.
     // POSTAL_ADDRESS: the business's mailing address on one line; it goes in every email.
-    "EMAIL_FROM": "replace-me",
-    "POSTAL_ADDRESS": "replace-me",
+    "EMAIL_FROM": "reminders@mail.kindred-asterling-ai-coaching.com",
+    "POSTAL_ADDRESS": "Unit 202-10249 119 St NW, Edmonton Alberta, T5K 1Z3",
     // Reminder text messages, sent through Telnyx. Until both are real, and the secret
     // TELNYX_API_KEY is set, and POSTAL_ADDRESS above is real, text messages cannot be
     // switched on. They cannot be switched on under `pnpm dev` at all (see below).
