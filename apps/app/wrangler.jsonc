@@ -27,10 +27,11 @@
   ],
 
   "vars": {
-    // Replace both with the real values (see README).
-    "APP_BASE_URL": "https://app.example.com",
-    "AUTH0_DOMAIN": "example.ca.auth0.com",
-    "AUTH0_CLIENT_ID": "replace-me",
+    // Public app origin and Auth0 tenant settings. AUTH0_DOMAIN must stay the
+    // tenant's .ca.auth0.com domain, never a custom login domain (see README).
+    "APP_BASE_URL": "https://app.kindred-asterling-ai-coaching.com",
+    "AUTH0_DOMAIN": "kindred-coach-v2.ca.auth0.com",
+    "AUTH0_CLIENT_ID": "X0b0lkKAUCuBlb8o9P6KJj1oQEQZ3mjR",
     // Reminder emails. Until both are real, email reminders cannot be switched on.
     // EMAIL_FROM: an address on the domain set up in Cloudflare Email Sending.
     // POSTAL_ADDRESS: the business's mailing address on one line; it goes in every email.
