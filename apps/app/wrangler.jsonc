@@ -8,6 +8,12 @@
   // Run the Worker in the same AWS region as the database (Montreal).
   "placement": { "mode": "targeted", "region": "aws:ca-central-1" },
 
+  // The app is served only at its own address (APP_BASE_URL), a custom domain attached
+  // to the Worker in Cloudflare. Without these two lines every deploy would also switch
+  // on a workers.dev address, which the firewall rules of our own domain do not cover.
+  "workers_dev": false,
+  "preview_urls": false,
+
   "assets": {
     // Unknown paths get index.html so the web app can route them.
     "not_found_handling": "single-page-application",
