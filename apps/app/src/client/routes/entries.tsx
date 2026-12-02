@@ -102,7 +102,7 @@ function Entry<T extends object>(props: { spec: EntrySpec<T>; day: string; today
       >
         {day === today ? "Back to Today" : `Back to ${shortDay(day)}`}
       </Link>
-      <h1 className="mt-3 text-2xl font-semibold">{spec.title}</h1>
+      <h1 className="mt-3 text-3xl">{spec.title}</h1>
       <p className="mt-1 text-stone-600 dark:text-stone-400">
         {longDay(day, today)}. {spec.intro}
       </p>

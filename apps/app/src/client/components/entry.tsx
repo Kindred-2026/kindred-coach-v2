@@ -10,11 +10,11 @@ import { CrisisSupport } from "./crisis-support.tsx";
  */
 
 export const quietButton =
-  "rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800";
+  "rounded-full border border-stone-300 bg-white/70 px-3.5 py-1.5 text-sm font-medium text-stone-700 shadow-sm shadow-stone-900/5 hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-200 dark:hover:bg-stone-800";
 export const mainButton =
-  "rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong disabled:opacity-60";
+  "rounded-full bg-brand px-5 py-2.5 font-medium text-white shadow-sm shadow-brand/30 hover:bg-brand-strong disabled:opacity-60";
 export const dangerButton =
-  "rounded-lg bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-60";
+  "rounded-full bg-red-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-60";
 const box =
   "mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 dark:bg-stone-900";
 

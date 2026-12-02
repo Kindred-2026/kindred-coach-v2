@@ -33,7 +33,7 @@ export function Today() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-semibold">Today</h1>
+        <h1 className="text-3xl">Today</h1>
         <p className="mt-1 text-stone-600 dark:text-stone-400">{longDay(today, today)}</p>
       </div>
 
@@ -85,7 +85,7 @@ export function Day() {
         <Link to="/history" className={`${link} text-stone-600 dark:text-stone-400`}>
           Earlier days
         </Link>
-        <h1 className="mt-3 text-2xl font-semibold">{longDay(day, today)}</h1>
+        <h1 className="mt-3 text-3xl">{longDay(day, today)}</h1>
         <nav aria-label="Other days" className="mt-2 flex gap-4">
           <Link to={`/day/${addDays(day, -1)}`} className={link}>
             The day before
@@ -189,10 +189,7 @@ function Next({ step, today }: { step: NextStep; today: string }) {
   const target = to[step.kind];
 
   return (
-    <section
-      aria-label="Next step"
-      className="rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900"
-    >
+    <section aria-label="Next step" className="card p-5">
       <p className="text-sm text-stone-600 dark:text-stone-400">Next gentle step</p>
       <h2 className="mt-1 text-lg font-semibold">{shown.title}</h2>
       <p className="mt-1 text-stone-700 dark:text-stone-300">{shown.text}</p>
@@ -279,10 +276,7 @@ const Nothing = () => <p className="text-stone-500">Not yet</p>;
 
 function Section(props: { id?: string; title: string; action: ReactNode; children: ReactNode }) {
   return (
-    <section
-      id={props.id}
-      className="scroll-mt-4 rounded-lg border border-stone-200 p-4 dark:border-stone-800"
-    >
+    <section id={props.id} className="card scroll-mt-20 p-5">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">{props.title}</h2>
         {props.action}

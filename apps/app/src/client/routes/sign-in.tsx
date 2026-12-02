@@ -7,9 +7,9 @@ export function SignIn() {
 
   return (
     <main className="flex min-h-dvh items-center justify-center px-4">
-      <div className="w-full max-w-sm text-center">
-        <img src="/icon.svg" alt="" className="mx-auto size-16" />
-        <h1 className="mt-4 text-2xl font-semibold">Kindred Coach</h1>
+      <div className="card w-full max-w-sm px-6 py-10 text-center sm:px-8">
+        <img src="/icon.svg" alt="" className="mx-auto size-20 drop-shadow-md" />
+        <h1 className="mt-5 text-3xl">Kindred Coach</h1>
         <p className="mt-2 text-stone-600 dark:text-stone-400">
           A supportive AI coach for everyday wellbeing.
         </p>
@@ -27,7 +27,7 @@ export function SignIn() {
         {/* A plain link on purpose: sign-in is handled by the server, not by the page router. */}
         <a
           href={signInUrl()}
-          className="mt-6 inline-block w-full rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong"
+          className="mt-8 inline-block w-full rounded-full bg-brand px-5 py-2.5 font-medium text-white shadow-sm shadow-brand/30 hover:bg-brand-strong"
         >
           Sign in or create an account
         </a>

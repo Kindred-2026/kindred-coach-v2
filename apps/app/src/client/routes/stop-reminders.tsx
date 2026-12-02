@@ -40,38 +40,34 @@ export function StopReminders() {
           <div role="status">
             {/* The button that was pressed is gone. Focus moves here, so a keyboard is
                 not left nowhere and a screen reader reads the result. */}
-            <h1
-              tabIndex={-1}
-              ref={(heading) => heading?.focus()}
-              className="text-2xl font-semibold outline-none"
-            >
+            <h1 tabIndex={-1} ref={(heading) => heading?.focus()} className="text-3xl outline-none">
               Email reminders are off.
             </h1>
             <p className="mt-2 text-stone-600 dark:text-stone-400">
               To switch them back on, sign in and open Reminders, on the Account page.
             </p>
             <p className="mt-4">
-              <Link to="/reminders" className="text-brand underline">
+              <Link to="/reminders" className="text-brand underline dark:text-brand-soft">
                 Open Reminders
               </Link>
             </p>
           </div>
         ) : notOurs ? (
           <div role="alert">
-            <h1 className="text-2xl font-semibold">This link is not one of ours</h1>
+            <h1 className="text-3xl">This link is not one of ours</h1>
             <p className="mt-2 text-stone-600 dark:text-stone-400">
               It may have been cut short on the way here. Nothing has been changed. To stop reminder
               emails, sign in and switch them off in Reminders, on the Account page.
             </p>
             <p className="mt-4">
-              <Link to="/reminders" className="text-brand underline">
+              <Link to="/reminders" className="text-brand underline dark:text-brand-soft">
                 Sign in and open Reminders
               </Link>
             </p>
           </div>
         ) : (
           <>
-            <h1 className="text-2xl font-semibold">Stop reminder emails?</h1>
+            <h1 className="text-3xl">Stop reminder emails?</h1>
             <p className="mt-2 text-stone-600 dark:text-stone-400">
               Kindred Coach will stop sending reminder emails to the address this link was sent to.
               Nothing else changes.

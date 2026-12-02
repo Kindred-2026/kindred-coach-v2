@@ -1,12 +1,45 @@
 @import "tailwindcss";
 
+/*
+ * A warm, calm look: cream and sand in the light, deep warm brown in the dark, with a
+ * terracotta accent. The "stone" scale is redefined rather than renamed, so every
+ * existing stone-* class turns warm without touching each screen.
+ */
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --color-brand: oklch(0.52 0.11 195);
-  --color-brand-strong: oklch(0.44 0.11 195);
-  /* The one colour charts are drawn in, on the light and the dark background. */
-  --color-mark: #0086a0;
-  --color-mark-dark: #21adad;
+  /* Headings only. Fonts already on the device, so no font is fetched from anywhere. */
+  --font-display:
+    "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, ui-serif, serif;
+
+  --color-stone-50: oklch(0.985 0.008 75);
+  --color-stone-100: oklch(0.962 0.013 72);
+  --color-stone-200: oklch(0.922 0.018 68);
+  --color-stone-300: oklch(0.862 0.022 62);
+  --color-stone-400: oklch(0.72 0.024 58);
+  --color-stone-500: oklch(0.555 0.024 52);
+  --color-stone-600: oklch(0.45 0.022 50);
+  --color-stone-700: oklch(0.37 0.02 48);
+  --color-stone-800: oklch(0.285 0.018 46);
+  --color-stone-900: oklch(0.225 0.015 45);
+  --color-stone-950: oklch(0.172 0.012 45);
+
+  /* White text on brand passes 4.5:1. brand-soft is for brand-coloured text on dark. */
+  --color-brand: oklch(0.52 0.13 38);
+  --color-brand-strong: oklch(0.45 0.12 36);
+  --color-brand-soft: oklch(0.78 0.09 45);
+
+  /* The one colour charts are drawn in, on the light and the dark background: sage. */
+  --color-mark: #4e7a5c;
+  --color-mark-dark: #8fc29f;
+
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+}
+
+/* A raised surface for a group of related things on a page. */
+@utility card {
+  @apply rounded-2xl border border-stone-200/80 bg-white shadow-sm shadow-stone-900/5 dark:border-stone-800 dark:bg-stone-900 dark:shadow-none;
 }
 
 @layer base {
@@ -15,8 +48,31 @@
   }
   body {
     @apply min-h-dvh bg-stone-50 text-stone-900 antialiased dark:bg-stone-950 dark:text-stone-100;
+    /* A soft glow of the accent at the top of every page; fixed, so it never scrolls. */
+    background-image:
+      radial-gradient(60rem 28rem at 15% -8rem, oklch(0.9 0.05 50 / 0.55), transparent 70%),
+      radial-gradient(48rem 24rem at 100% -6rem, oklch(0.92 0.04 140 / 0.45), transparent 70%);
+    background-attachment: fixed;
+  }
+  @media (prefers-color-scheme: dark) {
+    body {
+      background-image:
+        radial-gradient(60rem 28rem at 15% -8rem, oklch(0.3 0.05 40 / 0.45), transparent 70%),
+        radial-gradient(48rem 24rem at 100% -6rem, oklch(0.28 0.035 140 / 0.35), transparent 70%);
+    }
+  }
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+  }
+  h1 {
+    @apply font-semibold;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-brand;
+  }
+  ::selection {
+    @apply bg-brand/20;
   }
 }
