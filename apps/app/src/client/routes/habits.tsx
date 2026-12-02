@@ -42,7 +42,7 @@ export function Habits() {
       <Link to="/" className="text-sm text-stone-600 underline dark:text-stone-400">
         Back to Today
       </Link>
-      <h1 className="mt-3 text-2xl font-semibold">Habits</h1>
+      <h1 className="mt-3 text-3xl">Habits</h1>
       <p className="mt-1 text-stone-600 dark:text-stone-400">
         Build consistency, one day at a time. Tick them off on the Today page.
       </p>
@@ -138,7 +138,7 @@ function NewHabit({ today }: { today: string }) {
 
   return (
     <form
-      className="mt-8 space-y-3 rounded-lg border border-stone-200 p-4 dark:border-stone-800"
+      className="mt-8 space-y-3 card p-5"
       onSubmit={(event) => {
         event.preventDefault();
         checkNow();
@@ -210,7 +210,7 @@ function Kept(props: { habit: Habit; progress: HabitProgress | undefined; today:
   });
 
   return (
-    <div className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
+    <div className="card p-5">
       {mode === "edit" ? (
         <form
           className="space-y-3"

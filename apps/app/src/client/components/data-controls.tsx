@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { deleteAccount, EXPORT_URL } from "../api.ts";
 
 const quietButton =
-  "rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800";
+  "rounded-full border border-stone-300 bg-white/70 px-3.5 py-1.5 text-sm font-medium text-stone-700 shadow-sm shadow-stone-900/5 hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-200 dark:hover:bg-stone-800";
 
 /** A plain link on purpose: the browser saves the file itself. */
 export function DownloadMyData() {
@@ -68,7 +68,7 @@ export function DeleteAccount() {
         <button
           type="submit"
           disabled={typed !== CONFIRM_WORD || remove.isPending}
-          className="rounded-lg bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
+          className="rounded-full bg-red-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
         >
           {remove.isPending ? "Deleting…" : "Delete everything"}
         </button>

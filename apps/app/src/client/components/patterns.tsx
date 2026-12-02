@@ -129,10 +129,12 @@ function Drawn({ progress }: { progress: Progress }) {
 
 function Tile({ label, value, note }: { label: string; value: string; note: string }) {
   return (
-    <div className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
+    <div className="card p-4">
       <dt className="text-sm text-stone-600 dark:text-stone-400">{label}</dt>
       <dd>
-        <p className="text-2xl font-semibold">{value}</p>
+        <p className="font-display text-3xl font-semibold text-brand-strong dark:text-brand-soft">
+          {value}
+        </p>
         <p className="text-xs text-stone-600 dark:text-stone-400">{note}</p>
       </dd>
     </div>

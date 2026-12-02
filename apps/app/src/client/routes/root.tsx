@@ -37,7 +37,7 @@ export function Root() {
           <button
             type="button"
             onClick={() => me.refetch()}
-            className="mt-4 rounded-lg bg-brand px-4 py-2 font-medium text-white hover:bg-brand-strong"
+            className="mt-4 rounded-full bg-brand px-5 py-2 font-medium text-white shadow-sm shadow-brand/30 hover:bg-brand-strong"
           >
             Try again
           </button>
@@ -61,12 +61,12 @@ function SignedIn({ profile }: { profile: Profile }) {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4">
-      <header className="flex items-center justify-between py-4">
-        <Link to="/" className="flex items-center gap-2 font-semibold">
-          <img src="/icon.svg" alt="" className="size-7" />
+      <header className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-stone-200/70 bg-stone-50/80 px-4 py-3 backdrop-blur-md dark:border-stone-800/70 dark:bg-stone-950/75">
+        <Link to="/" className="flex items-center gap-2.5 font-display text-lg font-semibold">
+          <img src="/icon.svg" alt="" className="size-8" />
           Kindred Coach
         </Link>
-        <nav className="flex flex-wrap items-center justify-end gap-1 text-sm">
+        <nav className="flex flex-wrap items-center justify-end gap-1 rounded-full bg-stone-200/60 p-1 text-sm dark:bg-stone-900/80">
           {(
             [
               ["/", "Today"],
@@ -79,7 +79,7 @@ function SignedIn({ profile }: { profile: Profile }) {
               key={to}
               to={to}
               end
-              className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 aria-[current=page]:font-semibold aria-[current=page]:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:aria-[current=page]:text-stone-50"
+              className="rounded-full px-3.5 py-1.5 font-medium text-stone-600 transition-colors hover:text-stone-900 aria-[current=page]:bg-white aria-[current=page]:text-brand-strong aria-[current=page]:shadow-sm dark:text-stone-300 dark:hover:text-stone-50 dark:aria-[current=page]:bg-stone-800 dark:aria-[current=page]:text-brand-soft"
             >
               {name}
             </NavLink>
@@ -88,7 +88,7 @@ function SignedIn({ profile }: { profile: Profile }) {
             type="button"
             onClick={() => logout.mutate()}
             disabled={logout.isPending}
-            className="rounded-lg px-3 py-1.5 text-stone-600 hover:bg-stone-200 disabled:opacity-60 dark:text-stone-300 dark:hover:bg-stone-800"
+            className="rounded-full px-3.5 py-1.5 font-medium text-stone-500 transition-colors hover:text-stone-900 disabled:opacity-60 dark:text-stone-400 dark:hover:text-stone-50"
           >
             {logout.isPending ? "Signing out…" : "Sign out"}
           </button>
@@ -99,7 +99,7 @@ function SignedIn({ profile }: { profile: Profile }) {
           Couldn't sign you out. Please try again.
         </p>
       )}
-      <main className="flex-1 py-6">
+      <main className="flex-1 py-8">
         <Outlet context={profile} />
       </main>
     </div>

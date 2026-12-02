@@ -1,4 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2563eb"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">KC</text>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d97a55"/>
+      <stop offset="1" stop-color="#a8492c"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <circle cx="32" cy="34" r="11" fill="#fbe3c4"/>
+  <path d="M8 46c8-6 16-8 24-8s16 2 24 8v4a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z" fill="#7f9f7f"/>
+  <path d="M8 50c9-4 17-5 24-5s15 1 24 5v0a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z" fill="#5f8466"/>
 </svg>

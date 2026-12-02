@@ -25,7 +25,7 @@ const conversationsKey = ["chat", "conversations"] as const;
 const messagesKey = (id: string) => ["chat", "messages", id] as const;
 
 const quietButton =
-  "rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800";
+  "rounded-full border border-stone-300 bg-white/70 px-3.5 py-1.5 text-sm font-medium text-stone-700 shadow-sm shadow-stone-900/5 hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-200 dark:hover:bg-stone-800";
 
 /** A message on its way to the coach, and the reply as it is being written. */
 interface Turn {
@@ -222,7 +222,7 @@ export function Coach() {
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Coach</h1>
+        <h1 className="text-3xl">Coach</h1>
         {!empty && (
           <button
             type="button"
@@ -240,7 +240,7 @@ export function Coach() {
 
       {empty && (
         <div className="mt-6">
-          <p className="text-lg">What's on your mind?</p>
+          <p className="font-display text-xl">What's on your mind?</p>
           <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
             Kindred is an AI coach for talking things through. It isn't medical care, it can be
             wrong, and it only knows what you tell it here.
@@ -316,7 +316,7 @@ export function Coach() {
       <div ref={end} />
 
       <form
-        className="sticky bottom-0 mt-6 bg-stone-50 pb-3 pt-2 dark:bg-stone-950"
+        className="sticky bottom-0 -mx-4 mt-6 border-t border-stone-200/70 bg-stone-50/85 px-4 pb-4 pt-3 backdrop-blur-md dark:border-stone-800/70 dark:bg-stone-950/80"
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -344,12 +344,12 @@ export function Coach() {
             aria-invalid={tooLongBy > 0}
             aria-describedby={tooLongBy > 0 ? `${inputId}-too-long` : undefined}
             placeholder="Write a message"
-            className="min-h-12 flex-1 resize-y rounded-lg border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 dark:bg-stone-900"
+            className="min-h-12 flex-1 resize-y rounded-2xl border border-stone-300 bg-white px-4 py-2.5 shadow-sm shadow-stone-900/5 focus:border-brand dark:border-stone-700 dark:bg-stone-900"
           />
           <button
             type="submit"
             disabled={busy || draft.trim() === "" || tooLongBy > 0}
-            className="rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong disabled:opacity-60"
+            className="rounded-full bg-brand px-5 py-2.5 font-medium text-white shadow-sm shadow-brand/30 hover:bg-brand-strong disabled:opacity-60"
           >
             {busy ? "Sending…" : "Send"}
           </button>
@@ -401,8 +401,10 @@ function Said({ by, children }: { by: "user" | "assistant"; children: React.Reac
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 ${
-          mine ? "bg-brand text-white" : "bg-stone-200 dark:bg-stone-800"
+        className={`max-w-[85%] whitespace-pre-wrap break-words px-4 py-2.5 leading-relaxed shadow-sm ${
+          mine
+            ? "rounded-2xl rounded-br-md bg-brand text-white shadow-brand/20"
+            : "rounded-2xl rounded-bl-md border border-stone-200/80 bg-white shadow-stone-900/5 dark:border-stone-800 dark:bg-stone-900"
         }`}
       >
         <span className="sr-only">{mine ? "You: " : "Kindred: "}</span>
@@ -454,7 +456,7 @@ function Earlier({
                 <span>Delete for good?</span>
                 <button
                   type="button"
-                  className="rounded-lg bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
+                  className="rounded-full bg-red-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(conversation.id)}
                 >

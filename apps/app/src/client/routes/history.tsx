@@ -27,7 +27,7 @@ export function History() {
       <Link to="/" className="text-sm text-stone-600 underline dark:text-stone-400">
         Back to Today
       </Link>
-      <h1 className="mt-3 text-2xl font-semibold">Earlier days</h1>
+      <h1 className="mt-3 text-3xl">Earlier days</h1>
 
       <div className="mt-6">
         {history.isPending ? (
@@ -87,7 +87,7 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
 function Past({ day, today }: { day: PastDay; today: string }) {
   const { morning, evening, gratitude, habitsDone } = day;
   return (
-    <article className="rounded-lg border border-stone-200 p-4 dark:border-stone-800">
+    <article className="card p-5">
       <h2 className="font-semibold">
         <Link to={`/day/${day.day}`} className="underline">
           {longDay(day.day, today)}

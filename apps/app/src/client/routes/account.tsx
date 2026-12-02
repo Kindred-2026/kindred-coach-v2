@@ -15,7 +15,7 @@ export function Account() {
   return (
     <div className="space-y-10">
       <section>
-        <h1 className="text-2xl font-semibold">Your account</h1>
+        <h1 className="text-3xl">Your account</h1>
         <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
           <dt className="text-stone-500">Email</dt>
           <dd>{profile.email ?? "Not provided"}</dd>
@@ -83,7 +83,7 @@ function WithdrawAgreement() {
     onSuccess: (user) => queryClient.setQueryData(meQueryKey, user),
   });
   const quiet =
-    "rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800";
+    "rounded-full border border-stone-300 bg-white/70 px-3.5 py-1.5 text-sm font-medium text-stone-700 shadow-sm shadow-stone-900/5 hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-200 dark:hover:bg-stone-800";
 
   if (!open) {
     return (
@@ -94,7 +94,7 @@ function WithdrawAgreement() {
   }
 
   return (
-    <div className="rounded-lg border border-stone-300 p-4 dark:border-stone-700">
+    <div className="card p-5">
       <p className="text-sm">
         Withdrawing closes the app to you until you agree again. What you have saved stays in your
         account until you delete it.

@@ -31,7 +31,7 @@ export function Welcome({ profile }: { profile: Profile }) {
   return (
     <main className="mx-auto max-w-xl px-4 py-10">
       <img src="/icon.svg" alt="" className="size-12" />
-      <h1 className="mt-4 text-2xl font-semibold">
+      <h1 className="mt-4 text-3xl">
         {returning ? "Please review before you continue" : "Before you start"}
       </h1>
       <p className="mt-2 text-stone-600 dark:text-stone-400">
@@ -66,10 +66,7 @@ export function Welcome({ profile }: { profile: Profile }) {
         </select>
 
         {unavailable ? (
-          <div
-            role="status"
-            className="mt-6 rounded-lg border border-stone-300 p-4 dark:border-stone-700"
-          >
+          <div role="status" className="mt-6 card p-5">
             <p className="font-medium">
               Kindred Coach isn't available{" "}
               {region === "OUTSIDE_CA" ? "outside Canada" : `in ${regionName(region)}`} yet.
@@ -109,7 +106,7 @@ export function Welcome({ profile }: { profile: Profile }) {
             <button
               type="submit"
               disabled={agree.isPending}
-              className="mt-6 w-full rounded-lg bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-strong disabled:opacity-60"
+              className="mt-6 w-full rounded-full bg-brand px-5 py-2.5 font-medium text-white shadow-sm shadow-brand/30 hover:bg-brand-strong disabled:opacity-60"
             >
               {agree.isPending ? "Saving…" : "Agree and continue"}
             </button>
@@ -126,7 +123,7 @@ export function Welcome({ profile }: { profile: Profile }) {
             type="button"
             onClick={() => logout.mutate()}
             disabled={logout.isPending}
-            className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:hover:bg-stone-800"
+            className="rounded-full border border-stone-300 bg-white/70 px-3.5 py-1.5 text-sm font-medium text-stone-700 shadow-sm shadow-stone-900/5 hover:bg-stone-100 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-200 dark:hover:bg-stone-800"
           >
             {logout.isPending ? "Signing out…" : "Sign out"}
           </button>
@@ -211,7 +208,12 @@ function Check({
 /** Opens in a new tab so the half-filled form is not lost. */
 function NewTab({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="text-brand underline">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-brand underline dark:text-brand-soft"
+    >
       {children}
     </a>
   );
