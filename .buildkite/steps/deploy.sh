@@ -32,5 +32,11 @@ CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$cloudflare_acco
   pnpm --filter @kindred/app exec wrangler deploy
 
 echo "+++ Check the live site and its database answer"
-curl --fail --silent --show-error --retry 5 --retry-delay 3 "$APP_BASE_URL/api/health/db"
+# For up to about a minute after `wrangler deploy`, Cloudflare can still send requests to
+# the version that was live before. On the first release that was a stub answering 500,
+# and the check failed a release that was fine. So keep asking for up to three minutes,
+# every 10 seconds, giving each try 15 seconds.
+curl --fail --silent --show-error \
+  --max-time 15 --retry 18 --retry-delay 10 --retry-max-time 180 --retry-all-errors \
+  "$APP_BASE_URL/api/health/db"
 echo

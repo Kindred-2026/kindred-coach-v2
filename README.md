@@ -1031,6 +1031,10 @@ Buildkite. The first runs will show whether:
 If a deploy passes its last check ("Check the live site and its database answer") and
 the step then fails while cleaning up its containers, the deploy itself went through.
 
+That last check asks `/api/health/db` for up to three minutes, because for about a minute
+after a release Cloudflare can still answer with the version that was live before. It
+only proves the Worker runs and the database answers `select 1`.
+
 ### 8. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag each time
