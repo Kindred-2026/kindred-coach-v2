@@ -20,6 +20,8 @@ import {
   signInUrl,
 } from "../api.ts";
 import { AlwaysThere, CrisisSupport } from "../components/crisis-support.tsx";
+import { forgetKeptDraft, keepDraft, readKeptDraft } from "../kept-draft.ts";
+import { useProfile } from "../session.ts";
 
 const conversationsKey = ["chat", "conversations"] as const;
 const messagesKey = (id: string) => ["chat", "messages", id] as const;
@@ -37,28 +39,25 @@ interface Turn {
 /*
  * Signing in again, or reloading to agree to new terms, leaves the page. What was in
  * the message box is kept in this tab for the way back, and removed once it is read.
+ *
+ * Signing in again can bring someone else back: another account, in the same tab. So
+ * the draft is kept with the id of the person who wrote it, and is put back only for
+ * that person. Anyone else finds an empty box, and the draft is removed unread.
  */
 const KEPT_DRAFT = "kindred.draft";
-function keptDraft(): string {
+function keptDraftFor(ownerId: string): string {
+  const kept = readKeptDraft(KEPT_DRAFT);
+  if (kept === null) return "";
   try {
-    return sessionStorage.getItem(KEPT_DRAFT) ?? "";
+    const { owner, text } = JSON.parse(kept) as { owner?: unknown; text?: unknown };
+    return owner === ownerId && typeof text === "string" ? text : "";
   } catch {
+    // Not something this screen wrote, or written before drafts named their owner.
     return "";
   }
 }
-function keepDraft(draft: string): void {
-  try {
-    if (draft.trim() !== "") sessionStorage.setItem(KEPT_DRAFT, draft);
-  } catch {
-    // Storage can be switched off. The draft is then lost, as it was before.
-  }
-}
-function forgetKeptDraft(): void {
-  try {
-    sessionStorage.removeItem(KEPT_DRAFT);
-  } catch {
-    // Nothing to forget.
-  }
+function keepDraftFor(ownerId: string, draft: string): void {
+  if (draft.trim() !== "") keepDraft(KEPT_DRAFT, JSON.stringify({ owner: ownerId, text: draft }));
 }
 
 /**
@@ -82,8 +81,11 @@ export function Coach() {
   });
   const messages = activeId === null ? [] : (thread.data ?? []);
 
-  const [draft, setDraft] = useState(keptDraft);
-  useEffect(forgetKeptDraft, []);
+  const me = useProfile().id;
+  // Read while first drawn, removed once on screen: whoever it belonged to, it has
+  // been either put back or turned away.
+  const [draft, setDraft] = useState(() => keptDraftFor(me));
+  useEffect(() => forgetKeptDraft(KEPT_DRAFT), []);
   const [turn, setTurn] = useState<Turn | null>(null);
   const [problem, setProblem] = useState<ChatProblem | null>(null);
   const busy = turn !== null;
@@ -273,7 +275,7 @@ export function Coach() {
           <p className="text-sm text-red-700 dark:text-red-400">
             {problem.text}{" "}
             {problem.fix === "sign_in" && (
-              <a href={signInUrl()} className="underline" onClick={() => keepDraft(draft)}>
+              <a href={signInUrl()} className="underline" onClick={() => keepDraftFor(me, draft)}>
                 Sign in again
               </a>
             )}
@@ -282,7 +284,7 @@ export function Coach() {
                 type="button"
                 className="underline"
                 onClick={() => {
-                  keepDraft(draft);
+                  keepDraftFor(me, draft);
                   window.location.reload();
                 }}
               >
