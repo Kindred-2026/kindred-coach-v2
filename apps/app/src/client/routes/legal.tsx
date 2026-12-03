@@ -2,8 +2,7 @@ import { Link } from "react-router";
 import { CONSENT_VERSION, PRIVACY_CONTACT_EMAIL } from "../../shared/legal.ts";
 
 /*
- * DRAFT TEXT. Both pages describe what this app does today and must be reviewed by a
- * lawyer before launch.
+ * Both pages describe what this app does today.
  *
  * Keep them true. A change that collects a new kind of information, sends it to a new
  * company, or uses it for a new purpose must update these pages in the same pull
@@ -16,7 +15,10 @@ export function Privacy() {
       <Section title="Who is responsible">
         <p>
           Kindred Coach is run by Kindred Asterling AI, a sole proprietorship based in Edmonton,
-          Alberta, Canada. For any question or request about your information, write to{" "}
+          Alberta, Canada. Our Privacy Officer, the owner of Kindred Asterling AI, is responsible
+          for your information and answers questions about how we collect, use, share and store it,
+          including through the companies outside Canada listed below. For any question or request,
+          including a request for written information about how we use those companies, write to{" "}
           <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="underline">
             {PRIVACY_CONTACT_EMAIL}
           </a>
@@ -70,6 +72,15 @@ export function Privacy() {
           </li>
           <li>A record of which version of these terms you agreed to, and when.</li>
           <li>When each of your devices signed in and was last active.</li>
+          <li>
+            Cookies: one that keeps you signed in, and one that is used only while you are signing
+            in. Both are needed for the app to work. We use no advertising or analytics cookies.
+          </li>
+          <li>
+            Your IP address and the type of browser and device you use. Our own logs do not keep
+            these, but Auth0 receives them when you sign in and Cloudflare receives them with every
+            request, to run the service and protect it from misuse.
+          </li>
           <li>
             Technical logs: the time, the page address, error codes, an internal account number, and
             for each coach reply its size and how long it took, and for reminders how many were sent
@@ -205,20 +216,20 @@ export function Privacy() {
             mailbox does not exist or after a complaint.
           </li>
           <li>
-            <strong>Telnyx</strong> is the company that carries the text messages. It is used for
-            nothing else, and is told nothing about you unless you give a mobile number for text
-            message reminders. As soon as you give a number, Telnyx receives it with the words of
-            the text that carries your code. After that it receives your number and the words of
-            each reminder text, which never include anything you wrote, and anything you send in
-            reply to our texts, such as STOP. Telnyx does not promise to handle texts inside Canada,
-            and we have not confirmed in which country it keeps its records of them. Treat your
-            number and these texts as handled and kept in the United States, and possibly other
-            countries. Telnyx says it keeps the words of a text for up to 10 days. We do not know
-            how long it keeps the rest of its record of a text, which includes your number. If you
-            reply STOP, Telnyx keeps a record of that, and blocks our texts to your number until you
-            text START. From Telnyx, each text goes to your own mobile carrier, which delivers it to
-            your phone. Your carrier handles your number and the words of the text under its own
-            rules, and any record it keeps is its own.
+            <strong>Telnyx</strong> (Telnyx LLC, United States) is the company that carries the text
+            messages. It is used for nothing else, and is told nothing about you unless you give a
+            mobile number for text message reminders. As soon as you give a number, Telnyx receives
+            it with the words of the text that carries your code. After that it receives your number
+            and the words of each reminder text, which never include anything you wrote, and
+            anything you send in reply to our texts, such as STOP. Telnyx does not promise to handle
+            texts inside Canada, and we have not confirmed in which country it keeps its records of
+            them. Treat your number and these texts as handled and kept in the United States, and
+            possibly other countries. Telnyx says it keeps the words of a text for up to 10 days. We
+            do not know how long it keeps the rest of its record of a text, which includes your
+            number. If you reply STOP, Telnyx keeps a record of that, and blocks our texts to your
+            number until you text START. From Telnyx, each text goes to your own mobile carrier,
+            which delivers it to your phone. Your carrier handles your number and the words of the
+            text under its own rules, and any record it keeps is its own.
           </li>
         </ul>
         <p>
@@ -226,6 +237,23 @@ export function Privacy() {
           there, and because some handling happens outside Canada, your information may be accessed
           by courts, law enforcement and national security authorities of those countries under
           their laws, as well as by Canadian authorities under Canadian law.
+        </p>
+        <p>
+          Each of these companies handles your information under its agreement with us, only for the
+          purposes described here. We do not share your information with anyone else unless the law
+          requires it, for example a court order. For written information about how we use companies
+          outside Canada, or for questions about it, write to our Privacy Officer at the address
+          above.
+        </p>
+      </Section>
+
+      <Section title="Keeping it safe">
+        <p>
+          Your information is encrypted while it travels between your device and our service, and
+          while it is stored in our database. Only the people who run Kindred Coach can reach the
+          database, and only to keep the service working or when you ask us to. If something goes
+          wrong and there is a real risk of significant harm to you, we will tell you and the Office
+          of the Information and Privacy Commissioner of Alberta, as the law requires.
         </p>
       </Section>
 
@@ -333,6 +361,18 @@ export function Privacy() {
 export function Terms() {
   return (
     <LegalPage title="Terms of Use">
+      <Section title="Who we are">
+        <p>
+          Kindred Coach is run by Kindred Asterling AI, a sole proprietorship based in Edmonton,
+          Alberta, Canada ("we", "us"). These terms are an agreement between you and us. To reach
+          us, write to{" "}
+          <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="underline">
+            {PRIVACY_CONTACT_EMAIL}
+          </a>
+          .
+        </p>
+      </Section>
+
       <Section title="What Kindred Coach is">
         <p>
           Kindred Coach is a wellbeing tool. It is not medical care. It does not diagnose, assess or
@@ -386,8 +426,8 @@ export function Terms() {
       <Section title="In an emergency">
         <p>
           Kindred Coach is not for emergencies and nobody monitors it. If you or someone else is in
-          danger, call 911. If you are thinking about suicide, call or text 9-8-8, the Suicide
-          Crisis Helpline, at any time.
+          danger, call 911 or go to the nearest emergency department. If you are thinking about
+          suicide, call or text 9-8-8, the Suicide Crisis Helpline, at any time.
         </p>
       </Section>
 
@@ -405,7 +445,41 @@ export function Terms() {
       <Section title="Using it fairly">
         <p>
           Do not use Kindred Coach to break the law, to harm anyone, or to interfere with the
-          service or with other people's accounts. We may suspend an account that does.
+          service or with other people's accounts. Do not try to get the coach to produce harmful
+          content, or copy or resell the service. We may suspend or close an account that does. We
+          will tell you why, unless the law or someone's safety prevents it.
+        </p>
+      </Section>
+
+      <Section title="What you write">
+        <p>
+          What you write in Kindred Coach stays yours. You let us store it, process it and show it
+          back to you only as needed to run the service, as set out in the Privacy Policy. We do not
+          use it for advertising, and we do not sell it. The app itself, its design and its name
+          belong to us.
+        </p>
+      </Section>
+
+      <Section title="Changes to the service">
+        <p>
+          We may change, pause or improve parts of Kindred Coach. If we decide to close it, we will
+          tell you at least 30 days before, so that you have time to download your information.
+        </p>
+      </Section>
+
+      <Section title="No guarantees">
+        <p>
+          We work to keep Kindred Coach running and accurate, but we provide it as it is and as
+          available. We do not promise that it will always work, be free of errors, or suit your
+          particular needs, and we are not responsible for what you decide to do based on the
+          coach's replies.
+        </p>
+        <p>
+          As far as the law allows, we are not liable for indirect or consequential loss, and our
+          total liability to you for anything to do with Kindred Coach is limited to the greater of
+          what you paid us in the 12 months before the claim and $100. Nothing in these terms takes
+          away rights you have under consumer protection law where you live, or limits liability
+          that the law does not allow to be limited.
         </p>
       </Section>
 
@@ -427,7 +501,27 @@ export function Terms() {
       </Section>
 
       <Section title="The law that applies">
-        <p>These terms are governed by the laws of Alberta and of Canada.</p>
+        <p>
+          These terms are governed by the laws of Alberta and of Canada. Please write to us first if
+          something goes wrong; most problems can be sorted out that way. Otherwise, a dispute can
+          be brought in the courts of Alberta, or in the courts where you live if your local
+          consumer protection law gives you that right.
+        </p>
+      </Section>
+
+      <Section title="Changes to these terms">
+        <p>
+          If we change these terms in a way that matters to you, we will update this page and ask
+          you to agree again before the change applies to you. If you do not agree, you can stop
+          using Kindred Coach and delete your account.
+        </p>
+      </Section>
+
+      <Section title="The rest of the agreement">
+        <p>
+          These terms and the Privacy Policy are the whole agreement between you and us about
+          Kindred Coach. If a court finds part of them cannot be enforced, the rest still applies.
+        </p>
       </Section>
     </LegalPage>
   );
@@ -442,13 +536,6 @@ function LegalPage({ title, children }: { title: string; children: React.ReactNo
       </Link>
       <h1 className="mt-8 text-3xl font-semibold">{title}</h1>
       <p className="mt-1 text-sm text-stone-500">Version {CONSENT_VERSION}</p>
-      <p
-        role="note"
-        className="mt-4 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100"
-      >
-        Draft. This text is under legal review and will change before Kindred Coach opens to the
-        public.
-      </p>
       <div className="mt-8 space-y-8">{children}</div>
     </main>
   );

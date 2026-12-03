@@ -667,8 +667,9 @@ Canada, except Quebec. The list is in `apps/app/src/shared/regions.ts`; the agre
 screen and the server both read it. Someone who picks a place that is not served is told
 so, nothing about them is saved, and they can delete their account on the spot.
 
-The Terms of Use and Privacy Policy pages are drafts that describe what the app does
-today. They must be reviewed by a lawyer before launch.
+The Terms of Use and Privacy Policy pages describe what the app does today. Keep them
+true: a change to what is collected, who handles it or why must update them and
+`CONSENT_VERSION` in the same pull request.
 
 ## First-time setup of the hosted services
 
