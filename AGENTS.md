@@ -15,6 +15,9 @@ ordinary synchronous commands. Follow these rules strictly:
    - Node.js 24 (`/opt/nvm/current/bin`), `pnpm@10.28.1`, workspace dependencies, Worker types,
      `.env`, and a local Docker **Postgres 18** container (`127.0.0.1:5432`) with migrations
      applied are already set up when a cloud environment boots.
+   - Setup only migrates automatically when `DATABASE_URL` (inherited or from `.env`) selects the
+     local Compose database; any other database is skipped with a warning and must be migrated
+     manually and deliberately.
    - Check `docker compose ps` before starting services.
 
 2. **Never run `docker compose up postgres` in the foreground (without `-d`).**
