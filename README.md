@@ -750,9 +750,12 @@ Sends the reminder emails. Cloudflare still calls it a beta.
    stores a full copy of every email sent for about 7 days, which the privacy policy
    does not tell people about. On the same page, leave **Drop suppressed recipients**
    switched off, as it comes. The app relies on Cloudflare refusing a send to an address
-   on its list: that refusal is what switches the person's email reminders off and tells
-   them why. With the setting on, such a send is quietly dropped, and the person is
-   never told why nothing arrives.
+   on its list: the reminder is recorded as failed (`suppressed`) and an error is logged,
+   so the cause can be looked up in the Email Sending activity log. Cloudflare uses the
+   same refusal when the sender's own address is suppressed, so the app does not switch
+   the person's email reminders off for it, and two such refusals in a row stop email
+   for the rest of that run. With the setting on, such a send is quietly dropped, and
+   nobody is told why nothing arrives.
 4. Set the two values in `apps/app/wrangler.jsonc`: `EMAIL_FROM` (an address on that
    domain) and `POSTAL_ADDRESS` (the business's mailing address on one line, which the
    law requires in every email). Until both are set, email reminders cannot be switched

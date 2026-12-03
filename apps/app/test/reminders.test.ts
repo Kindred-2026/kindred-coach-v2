@@ -24,7 +24,7 @@ import {
 } from "../src/shared/reminders.ts";
 import { instantOf, nextOccurrence, wallTime } from "../src/shared/zone-time.ts";
 import type { EmailSender } from "../src/worker/reminders/email.ts";
-import { deliver, sendDueReminders } from "../src/worker/reminders/run.ts";
+import { deliver, SUPPRESSED_IN_A_ROW, sendDueReminders } from "../src/worker/reminders/run.ts";
 import { HOUSEKEEPING_CRON, REMINDERS_CRON, runScheduled } from "../src/worker/scheduled.ts";
 import type { FakeIdentity } from "./fake-auth0.ts";
 import { SMS_FROM } from "./fake-telnyx.ts";
@@ -39,6 +39,7 @@ import {
 
 const ALEX = { sub: "auth0|alex", email: "alex@example.com", email_verified: true };
 const SAM = { sub: "auth0|sam", email: "sam@example.com", email_verified: true };
+const THIRD = { sub: "auth0|robin", email: "robin@example.com", email_verified: true };
 
 const ZONE = "America/Toronto";
 const MINUTE = 60 * 1000;
@@ -738,23 +739,53 @@ describe("the reminder job", () => {
     );
   });
 
-  it("switches email off for an address that cannot be delivered to, and says why", async () => {
+  it("keeps email on when a send is refused as suppressed: it may be the sender's address", async () => {
     const alex = await signedIn();
     await save(alex);
     h.email.state.suppressed.add(ALEX.email);
     const due = await dueAt();
 
     await runAt(after(due, 1));
-    expect(await deliveries()).toMatchObject([{ status: "failed", reason: "undeliverable" }]);
-    expect((await read(alex)).settings.email).toEqual({ on: false, stopped: "undeliverable" });
-
-    // No more attempts on later days.
-    await runAt(after(await dueAt(), 1));
+    await runAt(after(due, 6));
+    // Not tried again, and said loudly, since it may be the sender.
     expect(h.email.state.calls).toBe(1);
+    expect(await deliveries()).toMatchObject([{ status: "failed", reason: "suppressed" }]);
+    expect(logged.some((l) => l.includes('"level":"error"') && l.includes("email_refused"))).toBe(
+      true,
+    );
+    expect(logged.some((l) => l.includes(ALEX.email))).toBe(false);
+    // The person's email is left as they set it.
+    expect((await read(alex)).settings.email).toEqual({ on: true, stopped: null });
 
-    // Switching it back on is the person's call, and clears the notice.
+    // Once the address is clear, the next day's reminder goes as usual.
     h.email.state.suppressed.clear();
-    expect((await save(alex)).settings.email).toEqual({ on: true, stopped: null });
+    await runAt(after(await dueAt(), 1));
+    expect(h.email.sent).toHaveLength(1);
+  });
+
+  it("stops email for the run when the sender's own address is suppressed", async () => {
+    const people = [await signedIn(ALEX), await signedIn(SAM), await signedIn(THIRD)];
+    for (const person of people) await save(person);
+    const due = await dueAt();
+    // The sender's address is suppressed: Cloudflare refuses every message with the
+    // same code it uses for a suppressed recipient.
+    h.email.state.failures.push(...Array.from({ length: 3 }, () => "E_RECIPIENT_SUPPRESSED"));
+
+    await runAt(after(due, 1));
+    expect(h.email.state.calls).toBe(SUPPRESSED_IN_A_ROW);
+    const rows = await deliveries();
+    expect(rows.filter((row) => row.reason === "suppressed")).toHaveLength(SUPPRESSED_IN_A_ROW);
+    expect(rows.filter((row) => row.status === "queued")).toHaveLength(1);
+    expect(logged.some((l) => l.includes("email_sender_suppressed"))).toBe(true);
+    // Nobody's email is switched off for the sender's trouble.
+    for (const person of people) {
+      expect((await read(person)).settings.email).toEqual({ on: true, stopped: null });
+    }
+
+    // The sender is fixed: the one left waiting goes on the next run.
+    h.email.state.failures.length = 0;
+    await runAt(after(due, 6));
+    expect(h.email.sent).toHaveLength(1);
   });
 
   it("does not try again when it cannot tell whether a message went", async () => {

@@ -2215,13 +2215,14 @@ describe("one route's trouble and the other route", () => {
     expect(h.email.sent).toHaveLength(1);
   });
 
-  it("an address that cannot be emailed leaves that person's texts alone", async () => {
+  it("an email refused as suppressed leaves that person's texts alone", async () => {
     const alex = await byText(ALEX, PHONE, BY_BOTH);
     h.telnyx.reset();
     h.email.state.suppressed.add(ALEX.email);
     await runAt(after(await dueAt(), 1));
     const { settings } = await read(alex);
-    expect(settings.email).toEqual({ on: false, stopped: "undeliverable" });
+    // It may be the sender's address, so email is not switched off either.
+    expect(settings.email).toEqual({ on: true, stopped: null });
     expect(settings.sms).toEqual({ on: true, stopped: null });
     expect(h.telnyx.sent).toHaveLength(1);
   });
