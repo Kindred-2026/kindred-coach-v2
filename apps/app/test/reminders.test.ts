@@ -598,6 +598,8 @@ describe("the reminder job", () => {
       ["no_address", async () => h.db.update(users).set({ emailVerified: false })],
       ["no_address", async () => h.db.update(users).set({ email: null })],
       ["not_agreed", async () => h.db.update(users).set({ consentVersion: null })],
+      // Agreed to the terms before they changed, and not yet to the terms as they are.
+      ["not_agreed", async () => h.db.update(users).set({ consentVersion: "2000-01-01" })],
       ["reminder_off", async () => h.db.update(reminders).set({ on: false, nextAt: null })],
     ];
     for (const [reason, change] of changes) {

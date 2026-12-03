@@ -1109,6 +1109,98 @@ describe("a message the AI screen could not read at the time", () => {
     expect(await usedToday()).toBe(1);
   });
 
+  it("stays waiting when a crisis is found in the messages checked before it arrived", async () => {
+    const browser = await member();
+    const conversationId = await leaveOneWaiting(browser);
+    const OTHER = "Something sent from the other tab.";
+    const slow = gate();
+    let asked = 0;
+    h.anthropic.state.screenFor = async (message) => {
+      if (message === OTHER) return "overloaded";
+      if (asked++ > 0) return "none";
+      await slow.closed;
+      return "crisis";
+    };
+
+    // A reply is asked for, and its check of the waiting message is slow. Meanwhile the
+    // other tab stores a message the AI screen cannot read.
+    const asking = browser.send("POST", `/api/chat/conversations/${conversationId}/reply`);
+    await until(() => asked === 1);
+    const other = await h.say(browser, OTHER, conversationId);
+    expect(only(other.events, "error").code).toBe("not_screened");
+    slow.open();
+    expect(only(await readEvents(await asking), "reply").message.role).toBe("crisis_support");
+
+    // The crisis message answers what was checked. The other tab's message was never
+    // read, so it is still waiting, and the coach stays away until it has been.
+    expect(await checked()).toEqual([
+      ["user", true],
+      ["user", false],
+      ["crisis_support", false],
+    ]);
+    // Asking again checks it on its own. The crisis message already follows it, so the
+    // coach is not asked to reply.
+    h.anthropic.state.screenFor = null;
+    const again = await browser.send("POST", `/api/chat/conversations/${conversationId}/reply`);
+    expect(judged().at(-1)).toBe(OTHER);
+    expect(again.status).toBe(409);
+    expect((await checked()).filter(([role]) => role === "user")).toEqual([
+      ["user", true],
+      ["user", true],
+    ]);
+    expect(h.anthropic.replyCalls()).toHaveLength(0);
+  });
+
+  it("is answered once the last pass of the check clears a message from another tab", async () => {
+    const browser = await member();
+    const conversationId = await leaveOneWaiting(browser);
+    const OTHER = "Something sent from the other tab.";
+    const slow = gate();
+    let held = false;
+    let otherTab: ScreenOutcome = "overloaded";
+    h.anthropic.state.screenFor = async (message) => {
+      if (message === OTHER) return otherTab;
+      if (!held) {
+        held = true;
+        await slow.closed;
+      }
+      return "none";
+    };
+
+    const asking = browser.send("POST", `/api/chat/conversations/${conversationId}/reply`);
+    await until(() => held);
+    const other = await h.say(browser, OTHER, conversationId);
+    expect(only(other.events, "error").code).toBe("not_screened");
+    otherTab = "none";
+    slow.open();
+
+    // The second pass clears the other tab's message, and nothing is left waiting.
+    const events = await readEvents(await asking);
+    expect(only(events, "reply").message.role).toBe("assistant");
+    expect(kinds(events)).not.toContain("error");
+  });
+
+  it("is not reported as answered when the conversation is deleted during the check", async () => {
+    const browser = await member();
+    const conversationId = await leaveOneWaiting(browser);
+    const slow = gate();
+    let asked = false;
+    h.anthropic.state.screenFor = async (): Promise<ScreenOutcome> => {
+      asked = true;
+      await slow.closed;
+      return "none";
+    };
+
+    const asking = browser.send("POST", `/api/chat/conversations/${conversationId}/reply`);
+    await until(() => asked);
+    await browser.send("DELETE", `/api/chat/conversations/${conversationId}`);
+    slow.open();
+
+    const res = await asking;
+    expect(res.status).toBe(404);
+    expect(await usedToday()).toBe(0);
+  });
+
   it("was counted as checked before this was recorded only if it already had a reply", async () => {
     const browser = await member();
     const conversationId = only((await h.say(browser, "hello")).events, "accepted").conversationId;

@@ -9,7 +9,7 @@ import {
   users,
 } from "@kindred/db";
 import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
-import { PRIVACY_CONTACT_EMAIL } from "../../shared/legal.ts";
+import { CONSENT_VERSION, PRIVACY_CONTACT_EMAIL } from "../../shared/legal.ts";
 import {
   DELIVERY_RECORD_DAYS,
   MAX_REMINDER_ATTEMPTS,
@@ -332,8 +332,10 @@ export async function deliver(
     .where(eq(users.id, delivery.userId));
   const on = byText ? person?.smsOn : person?.emailOn;
   if (!person || !on) return finish("skipped", "channel_off");
-  // Someone who has withdrawn their agreement to the terms hears nothing more from us.
-  if (person.consentVersion === null) return finish("skipped", "not_agreed");
+  // Someone who has withdrawn their agreement to the terms, or not yet agreed to the
+  // terms as they stand now, hears nothing more from us until they agree. The app asks
+  // them to the next time they open it.
+  if (person.consentVersion !== CONSENT_VERSION) return finish("skipped", "not_agreed");
   const [reminder] = await db
     .select({ on: reminders.on })
     .from(reminders)
@@ -407,16 +409,38 @@ export async function deliver(
     // harm the standing of the address or number we send from, so that route is
     // switched off and the settings page says why. For a text there are two reasons,
     // and the page tells them apart: the phone replied STOP, or the number is no good.
+    //
+    // Only while that address or number is still the person's. They may have given a
+    // new one while this send was waiting for its answer, and a refusal of the old one
+    // says nothing about it.
     const off = byText
       ? {
           smsOn: false,
           smsStopped: result.code === "stopped_by_reply" ? "reply" : "undeliverable",
         }
       : { emailOn: false, emailStopped: "undeliverable" };
-    await db
-      .update(reminderSettings)
-      .set({ ...off, updatedAt: now })
-      .where(eq(reminderSettings.userId, delivery.userId));
+    await db.transaction(async (tx) => {
+      // Changing the address (signing in) or the number takes this same lock first.
+      const [current] = await tx
+        .select({
+          email: users.email,
+          emailVerified: users.emailVerified,
+          phone: phones.number,
+          phoneConfirmedAt: phones.confirmedAt,
+        })
+        .from(users)
+        .leftJoin(phones, eq(phones.userId, users.id))
+        .where(eq(users.id, delivery.userId))
+        .for("no key update", { of: users });
+      const same = byText
+        ? current?.phoneConfirmedAt != null && current.phone === phone
+        : current?.emailVerified === true && current.email === address;
+      if (!same) return;
+      await tx
+        .update(reminderSettings)
+        .set({ ...off, updatedAt: now })
+        .where(eq(reminderSettings.userId, delivery.userId));
+    });
     return finish("failed", byText ? result.code : "undeliverable");
   }
   // A refusal of everything is not this reminder's failure: it waits, without using

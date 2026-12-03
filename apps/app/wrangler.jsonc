@@ -56,6 +56,10 @@
   // Cloudflare Email Sending. Sends the reminder emails and nothing else.
   "send_email": [{ "name": "EMAIL" }],
 
+  // Which version of the Worker is answering. /api/health/db reports its id, so that
+  // the deploy pipeline can tell the version it just deployed from the one before.
+  "version_metadata": { "binding": "VERSION" },
+
   // Set with `wrangler secret put <NAME>`. Local values go in .dev.vars.
   // TELNYX_API_KEY is a secret too, set the same way, but it is left out of this list
   // on purpose: the app must deploy without it, with text messages simply unavailable.

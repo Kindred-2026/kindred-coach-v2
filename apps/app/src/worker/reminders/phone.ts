@@ -1,5 +1,5 @@
 import { type Db, phoneCodesSent, phones, reminderDeliveries, reminderSettings } from "@kindred/db";
-import { and, count, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import {
   PHONE_CODE_MINUTES,
   PHONE_CODE_TRIES,
@@ -266,8 +266,10 @@ export async function forgetOldPhoneCodes(db: Db, now: Date = new Date()): Promi
 
 /**
  * A phone replied STOP. Text-message reminders are switched off for every account
- * that has that number, confirmed or not, because the phone company now blocks our
- * texts to it whichever account they are for.
+ * that has confirmed that number, because the phone company now blocks our texts to it
+ * whichever account they are for. An account that only typed the number in has texts
+ * off already, and is not told: it must not learn what somebody else's phone does. Its
+ * texts still waiting to go to the number are taken away all the same.
  *
  * The reason is kept with a person's reminder settings, and someone who has given a
  * number but never saved any settings has no such row: for them nothing is recorded
@@ -280,10 +282,17 @@ export async function forgetOldPhoneCodes(db: Db, now: Date = new Date()): Promi
  */
 export async function stopTextsTo(db: Db, number: string, now: Date): Promise<number> {
   return db.transaction(async (tx) => {
+    // Held until this is done, so that a person replacing this number meanwhile goes
+    // either before (and is no longer matched here) or after (and their new number's
+    // settings are their own again). Without it, the old number's STOP could switch
+    // texts off for the new one.
     const people = await tx
       .select({ userId: phones.userId, confirmedAt: phones.confirmedAt })
       .from(phones)
-      .where(eq(phones.number, number));
+      .where(eq(phones.number, number))
+      // Always in the same order, so two events for one number cannot wait on each other.
+      .orderBy(asc(phones.userId))
+      .for("update");
     const ids = people.map((person) => person.userId);
     if (ids.length === 0) return 0;
     // Only someone who has shown the phone is theirs is told that it replied STOP.

@@ -276,7 +276,7 @@ const Nothing = () => <p className="text-stone-500">Not yet</p>;
 
 function Section(props: { id?: string; title: string; action: ReactNode; children: ReactNode }) {
   return (
-    <section id={props.id} className="card scroll-mt-20 p-5">
+    <section id={props.id} className="card scroll-mt-40 p-5 sm:scroll-mt-20">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">{props.title}</h2>
         {props.action}
