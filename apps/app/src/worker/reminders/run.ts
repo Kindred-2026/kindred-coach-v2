@@ -36,6 +36,13 @@ const PLAN_BATCHES = 20;
 /** The most messages one run sends by each route. The next run, minutes later, carries on. */
 const SENDS_PER_RUN = 500;
 /**
+ * Emails refused as suppressed, one after another, that are taken to mean the sender's
+ * own address is suppressed rather than each recipient's. One alone may be a single
+ * person's address; two in a row stop email for the rest of the run, so a suppressed
+ * sender fails only that many reminders per run instead of every one waiting.
+ */
+export const SUPPRESSED_IN_A_ROW = 2;
+/**
  * A run stops taking new work after this long, so it has ended before the next begins.
  * Each route may spend its own share of it sending, and no more (see `sendDueReminders`).
  */
@@ -154,6 +161,7 @@ export async function sendDueReminders(
   const routes = Math.max(1, new Set(waiting.map((delivery) => delivery.channel)).size);
   const share = { time: budget / routes, sends: Math.floor(SENDS_PER_RUN / routes) };
   const used = new Map<string, { time: number; sends: number }>();
+  let suppressedInARow = 0;
   for (const { id, channel } of waiting) {
     if (Date.now() - started > budget) break;
     if (halted.has(channel)) continue;
@@ -162,9 +170,18 @@ export async function sendDueReminders(
     if (mine.sends >= share.sends || mine.time >= share.time) continue;
     mine.sends += 1;
     const before = Date.now();
-    const { outcome, halt } = await deliver(db, env, run, id, now);
+    const { outcome, halt, reason } = await deliver(db, env, run, id, now);
     mine.time += Date.now() - before;
     if (outcome) counts[outcome] += 1;
+    // A suppression cannot say whose address it is. Several in a row point at the
+    // sender's own address, which would refuse everything else the same way.
+    if (channel === "email" && outcome && outcome !== "skipped") {
+      suppressedInARow = reason === "suppressed" ? suppressedInARow + 1 : 0;
+      if (suppressedInARow >= SUPPRESSED_IN_A_ROW) {
+        log.error("reminders.email_sender_suppressed", { inARow: suppressedInARow });
+        halted.add(channel);
+      }
+    }
     // The sender is refusing everything. What is left for it waits for the next run,
     // and is given up on if that goes on past the time a reminder is still useful.
     // The other route has its own sender, and carries on.
@@ -258,7 +275,11 @@ export async function deliver(
   run: ReminderRun,
   id: string,
   now: Date,
-): Promise<{ outcome: Outcome | null; halt?: boolean | undefined }> {
+): Promise<{
+  outcome: Outcome | null;
+  halt?: boolean | undefined;
+  reason?: string | undefined;
+}> {
   const mine = eq(reminderDeliveries.id, id);
   // Marked as being sent before anything is sent. Only one run can win this update.
   const [delivery] = await db
@@ -288,7 +309,7 @@ export async function deliver(
       .where(mine);
     if (status === "failed") log.warn("reminders.failed", { deliveryId: id, reason });
     const outcome: Outcome = status === "queued" ? "put_back" : status;
-    return { outcome, halt };
+    return { outcome, halt, reason };
   };
 
   const byText = delivery.channel === "sms";

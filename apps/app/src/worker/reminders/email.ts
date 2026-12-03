@@ -57,8 +57,13 @@ const REFUSALS: Record<string, Refusal> = {
   // The whole account, not this message: nothing more will go until it clears.
   E_DAILY_LIMIT_EXCEEDED: later("daily_limit", true),
   E_EMAIL_SENDING_NOT_READY: later("sender_not_ready", true),
-  // On the sender's list of addresses that bounced or complained.
-  E_RECIPIENT_SUPPRESSED: { code: "undeliverable", again: false, gone: true },
+  // A suppressed address: either this recipient (one that bounced or complained) or
+  // the sender's own address. Cloudflare gives the same code for both, and the message
+  // that might tell them apart can name the address, so it is never read. Since it may
+  // be the sender, the person's email is not switched off; the run decides whether it
+  // is the sender (see `SUPPRESSED_IN_A_ROW` in run.ts). Nothing was sent, but a
+  // suppressed address stays so, so it is not tried again.
+  E_RECIPIENT_SUPPRESSED: never("suppressed"),
   // The receiving mail server said no. If the address is truly dead the sender adds it
   // to its list, and the next reminder gets the answer above.
   E_DELIVERY_FAILED: never("delivery_failed"),
@@ -95,7 +100,7 @@ export function cloudflareEmail(binding: EmailBinding): EmailSender {
         const raw = (err as { code?: unknown } | null)?.code;
         const code = typeof raw === "string" && /^E_[A-Z_]{1,60}$/.test(raw) ? raw : null;
         const refusal = (code && REFUSALS[code]) || never(code ? "refused" : "unknown");
-        if (refusal.halt || refusal.code === "refused") {
+        if (refusal.halt || refusal.code === "refused" || refusal.code === "suppressed") {
           log.error("reminders.email_refused", { senderCode: code });
         }
         return { ok: false, ...refusal };
