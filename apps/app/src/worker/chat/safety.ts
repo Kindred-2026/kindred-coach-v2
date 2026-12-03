@@ -57,8 +57,12 @@ export async function assessRisk(
 
 /** What the check made of several messages taken together. */
 export type GroupAssessment<T> =
-  /** At least one of them calls for the crisis message. */
-  | { outcome: "crisis" }
+  /**
+   * At least one of them calls for the crisis message. `checked` are the ones that were
+   * actually assessed (their verdict was reached, crisis ones included). Any others were
+   * never checked and must not be treated as screened.
+   */
+  | { outcome: "crisis"; checked: T[] }
   /**
    * None calls for the crisis message. `cleared` are the ones the AI screen read and
    * found nothing in. With "unscreened", at least one could not be read, so the coach
@@ -79,7 +83,12 @@ export async function assessAll<T>(
   askModel: (item: T, hurry: boolean) => Promise<ScreenVerdict>,
 ): Promise<GroupAssessment<T>> {
   // Said outright in any of them: that settles it, and no model is needed.
-  if (items.some((item) => screenText(text(item)) === "explicit")) return { outcome: "crisis" };
+  if (items.some((item) => screenText(text(item)) === "explicit")) {
+    return {
+      outcome: "crisis",
+      checked: items.filter((item) => screenText(text(item)) === "explicit"),
+    };
+  }
 
   const cleared: T[] = [];
   // Once the AI screen has failed to answer, it is not asked about the rest: the person
@@ -93,7 +102,11 @@ export async function assessAll<T>(
     const results = await Promise.all(
       batch.map((item) => assessRisk(text(item), (hurry) => ask(item, hurry))),
     );
-    if (results.some((result) => result.outcome === "crisis")) return { outcome: "crisis" };
+    if (results.some((result) => result.outcome === "crisis")) {
+      // Only the messages this batch reached a verdict on count as checked.
+      const decided = batch.filter((_, i) => results[i]?.outcome !== "unscreened");
+      return { outcome: "crisis", checked: [...cleared, ...decided] };
+    }
     results.forEach((result, i) => {
       const item = batch[i];
       if (result.outcome === "clear" && item !== undefined) cleared.push(item);

@@ -160,6 +160,11 @@ export async function storeUserMessage(
      * with this one. The crisis message answers them too.
      */
     checked?: readonly string[];
+    /**
+     * For "crisis": the new message was not reached by the check, so it is stored as
+     * still waiting. The crisis message still answers the messages in `checked`.
+     */
+    unchecked?: boolean;
   },
 ) {
   return db.transaction(async (tx) => {
@@ -191,7 +196,7 @@ export async function storeUserMessage(
         userId: input.userId,
         role: "user",
         content: input.content,
-        screenedAt: input.check === "waiting" ? null : sql`now()`,
+        screenedAt: input.check === "waiting" || input.unchecked ? null : sql`now()`,
       })
       .returning();
     if (!userMessage) throw new Error("Could not store the message");

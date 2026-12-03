@@ -175,11 +175,14 @@ export function chatRoutes(options: ChatOptions) {
           classifyRisk(client, turnsBefore(rows, item.index), item.row.content, hurry),
       );
       if (check.outcome === "crisis") {
+        // Only the messages actually assessed are answered; the rest stay waiting.
+        const checked = check.checked.map((item) => item.row.id);
+        const newestChecked = check.checked.at(-1)?.row.id ?? newest.row.id;
         const message = await storeCrisisAnswer(db, {
           userId: user.id,
           conversationId,
-          checked: waiting.map((item) => item.row.id),
-          newestChecked: newest.row.id,
+          checked,
+          newestChecked,
         }).catch((err: unknown) => {
           logRequestFailure(c, err);
           return null;
@@ -395,6 +398,9 @@ export function chatRoutes(options: ChatOptions) {
           // Cloudflare stores each log line with the request it came from, which would
           // tie it to a person.
           if (check.outcome === "crisis") {
+            // The new message is answered by the crisis message only if it was assessed.
+            // Otherwise it is stored as still waiting for the check.
+            const newAssessed = check.checked.some((item) => item.id === null);
             let stored: Awaited<ReturnType<typeof storeUserMessage>>;
             try {
               stored = await storeUserMessage(db, {
@@ -402,7 +408,8 @@ export function chatRoutes(options: ChatOptions) {
                 conversationId: existingId,
                 content,
                 check: "crisis",
-                checked: toCheck.flatMap((item) => (item.id === null ? [] : [item.id])),
+                unchecked: !newAssessed,
+                checked: check.checked.flatMap((item) => (item.id === null ? [] : [item.id])),
               });
             } catch (err) {
               logRequestFailure(c, err);
