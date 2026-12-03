@@ -268,8 +268,9 @@ export function Privacy() {
           exception, set out below: the record of codes texted to a mobile number, which stays for
           up to about a day with nothing in it that names your account. Copies of recent messages
           held by Anthropic are deleted on its own schedule, described above. We keep a record that
-          a deletion happened, with no personal details in it. Copies in database backups disappear
-          as those backups expire.
+          a deletion happened, with no personal details in it. Our database is backed up every 12
+          hours, and each backup is kept for 2 days and then deleted, so copies of your information
+          in backups are gone within 2 days of being removed from the database.
         </p>
         <p>
           Your reminder times and settings, and the record of when you agreed to email reminders and

@@ -680,6 +680,9 @@ Nothing here is created automatically. Do these once, in this order.
 1. Create a Postgres 18 database in **AWS ca-central-1 (Montreal)**.
 2. Create two roles: one that owns the schema (used only by migrations) and one that
    can only read and write rows (used by the app).
+3. Keep the default backup schedule (every 12 hours, kept 2 days) and add no custom
+   schedules. The Privacy Policy promises that backups are gone within 2 days; a longer
+   schedule must change that page in the same pull request.
 
 ### 2. Cloudflare
 
