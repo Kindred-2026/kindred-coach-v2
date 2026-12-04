@@ -92,27 +92,48 @@ export async function markCleared(db: Db, userId: string, ids: readonly string[]
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
- * Adds the app's fixed crisis message to a conversation. It answers everything the
- * person wrote before it, so those messages are no longer waiting on the check.
+ * Records that the safety check has been through these messages, which the crisis
+ * message answers. Only these: a message another tab stored while the check was
+ * running was never looked at, so it stays waiting and is checked on its own later.
  */
-async function addCrisisMessage(tx: Tx, userId: string, conversationId: string): Promise<Message> {
+async function markAnswered(
+  tx: Tx,
+  userId: string,
+  conversationId: string,
+  checked: readonly string[],
+): Promise<void> {
+  if (checked.length === 0) return;
+  await tx
+    .update(messages)
+    .set({ screenedAt: sql`now()` })
+    .where(
+      and(
+        eq(messages.userId, userId),
+        eq(messages.conversationId, conversationId),
+        eq(messages.role, "user"),
+        inArray(messages.id, [...checked]),
+        isNull(messages.screenedAt),
+      ),
+    );
+}
+
+/**
+ * Adds the app's fixed crisis message to a conversation, as the answer to `checked`:
+ * the messages that were waiting and have now been through the safety check.
+ */
+async function addCrisisMessage(
+  tx: Tx,
+  userId: string,
+  conversationId: string,
+  checked: readonly string[],
+): Promise<Message> {
   // A separate statement from the message it answers, so its time-ordered id is certain to sort after it.
   const [row] = await tx
     .insert(messages)
     .values({ conversationId, userId, role: "crisis_support", content: CRISIS_MESSAGE })
     .returning();
   if (!row) throw new Error("Could not store the crisis message");
-  await tx
-    .update(messages)
-    .set({ screenedAt: sql`now()` })
-    .where(
-      and(
-        eq(messages.conversationId, conversationId),
-        eq(messages.role, "user"),
-        isNull(messages.screenedAt),
-        lt(messages.id, row.id),
-      ),
-    );
+  await markAnswered(tx, userId, conversationId, checked);
   return row;
 }
 
@@ -134,6 +155,11 @@ export async function storeUserMessage(
     conversationId: string | null;
     content: string;
     check: "clear" | "crisis" | "waiting";
+    /**
+     * For "crisis": the earlier messages that were waiting and went through the check
+     * with this one. The crisis message answers them too.
+     */
+    checked?: readonly string[];
   },
 ) {
   return db.transaction(async (tx) => {
@@ -171,7 +197,9 @@ export async function storeUserMessage(
     if (!userMessage) throw new Error("Could not store the message");
 
     const crisisMessage =
-      input.check === "crisis" ? await addCrisisMessage(tx, input.userId, conversationId) : null;
+      input.check === "crisis"
+        ? await addCrisisMessage(tx, input.userId, conversationId, input.checked ?? [])
+        : null;
     return { conversationId, userMessage, crisisMessage };
   });
 }
@@ -187,7 +215,13 @@ export async function storeUserMessage(
  */
 export async function storeCrisisAnswer(
   db: Db,
-  input: { userId: string; conversationId: string; newestChecked: string },
+  input: {
+    userId: string;
+    conversationId: string;
+    /** Every message the check went through. The newest of them is `newestChecked`. */
+    checked: readonly string[];
+    newestChecked: string;
+  },
 ): Promise<Message | null> {
   return db.transaction(async (tx) => {
     const [conversation] = await tx
@@ -211,7 +245,13 @@ export async function storeCrisisAnswer(
       )
       .orderBy(desc(messages.id))
       .limit(1);
-    return shown ?? (await addCrisisMessage(tx, input.userId, input.conversationId));
+    if (shown) {
+      // Already answered by that crisis message, which may have been stored for other
+      // messages than these. These have been through the check all the same.
+      await markAnswered(tx, input.userId, input.conversationId, input.checked);
+      return shown;
+    }
+    return addCrisisMessage(tx, input.userId, input.conversationId, input.checked);
   });
 }
 

@@ -216,13 +216,15 @@ text messages has its own part below.
 - **Nothing is sent that is no longer wanted.** Just before each send the job reads the
   person's rows again. Nothing is sent if that day's check-in is already done, if they
   switched that reminder off, if they switched that route off, if they have no confirmed
-  address (for an email) or no confirmed number (for a text), or if they have withdrawn
-  their agreement to the terms. The row is marked skipped, with the reason. Saving a new
-  time for a reminder, switching it off, or moving the reminders to another time zone
-  also removes any delivery of it that is still waiting to be sent, by either route, so
-  nothing goes out for the old time. One kind of row is kept instead of removed: a text
-  that has already been tried (see "A text that may already have gone keeps its day"
-  below).
+  address (for an email) or no confirmed number (for a text), or if they have not agreed
+  to the terms as they stand now (withdrawn, or not yet agreed again after a change to
+  `CONSENT_VERSION`). The row is marked skipped, with the reason. So a change to the
+  terms pauses everyone's reminders until each person opens the app and agrees again.
+  Saving a new time for a reminder, switching it off, or moving the reminders to another
+  time zone also removes any delivery of it that is still waiting to be sent, by either
+  route, so nothing goes out for the old time. One kind of row is kept instead of
+  removed: a text that has already been tried (see "A text that may already have gone
+  keeps its day" below).
 - **Saving the settings does not lose a reminder that has just come due.** A save works
   out a reminder's next due moment again only when that reminder's time, its on/off
   switch or the time zone changed. Otherwise the moment already stored is kept, so one
@@ -1035,12 +1037,17 @@ Buildkite. The first runs will show whether:
 - **Rebuild** on an old build of `main` would deploy that old commit. Buildkite does not
   say what it records for a rebuild, so until this is known, do not use it on `main`.
 
-If a deploy passes its last check ("Check the live site and its database answer") and
-the step then fails while cleaning up its containers, the deploy itself went through.
+If a deploy passes its last check ("Check the new version answers, and its database with
+it") and the step then fails while cleaning up its containers, the deploy itself went
+through.
 
-That last check asks `/api/health/db` for up to three minutes, because for about a minute
-after a release Cloudflare can still answer with the version that was live before. It
-only proves the Worker runs and the database answers `select 1`.
+That last check asks `/api/health/db` every 10 seconds for up to three minutes, until the
+version just deployed is the one that answers: for about a minute after a release
+Cloudflare can still answer with the version that was live before, and that one answering
+proves nothing about the new one. The Worker learns its own version id from the
+`version_metadata` binding in `wrangler.jsonc`, and the pipeline learns the deployed one
+from the file `wrangler deploy` writes (`WRANGLER_OUTPUT_FILE_PATH`). The check only
+proves the new Worker runs and the database answers `select 1`.
 
 ### 8. GitLab mirror
 

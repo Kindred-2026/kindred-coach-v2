@@ -158,12 +158,15 @@ export function chatRoutes(options: ChatOptions) {
   ): Promise<Cleared> {
     const user = c.var.user;
     const db = await c.var.db();
-    // Twice at most: the second pass is for a message that arrived during the first.
-    for (let pass = 0; pass < 2; pass++) {
+    // Checked twice at most: the second pass is for a message that arrived during the
+    // first. The conversation is read once more after the second, so that a pass which
+    // cleared everything is reported as clear.
+    for (let pass = 0; ; pass++) {
       const rows = await listMessages(db, user.id, conversationId);
       const waiting = rows.flatMap((row, index) => (isWaiting(row) ? [{ row, index }] : []));
       const newest = waiting.at(-1);
       if (newest === undefined) return { outcome: "clear", rows };
+      if (pass === 2) return { outcome: "unscreened" };
 
       const check = await assessAll(
         waiting,
@@ -175,6 +178,7 @@ export function chatRoutes(options: ChatOptions) {
         const message = await storeCrisisAnswer(db, {
           userId: user.id,
           conversationId,
+          checked: waiting.map((item) => item.row.id),
           newestChecked: newest.row.id,
         }).catch((err: unknown) => {
           logRequestFailure(c, err);
@@ -189,7 +193,6 @@ export function chatRoutes(options: ChatOptions) {
       );
       if (check.outcome === "unscreened") return { outcome: "unscreened" };
     }
-    return { outcome: "unscreened" };
   }
 
   /** Tells the person what became of a reply once it has been through the database. */
@@ -399,6 +402,7 @@ export function chatRoutes(options: ChatOptions) {
                 conversationId: existingId,
                 content,
                 check: "crisis",
+                checked: toCheck.flatMap((item) => (item.id === null ? [] : [item.id])),
               });
             } catch (err) {
               logRequestFailure(c, err);
@@ -528,6 +532,8 @@ export function chatRoutes(options: ChatOptions) {
 
           const turn = coachTurn(cleared.rows);
           if (turn.kind === "waiting") return eventStream(c, notScreened);
+          // Nothing at all: the conversation was deleted in another tab after it was found.
+          if (turn.kind === "answered" && turn.by === null) return notFound(c);
           if (turn.kind === "answered") {
             return errorResponse(c, 409, "already_answered", "That message already has a reply.");
           }

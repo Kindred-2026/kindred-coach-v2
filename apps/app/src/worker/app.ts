@@ -28,11 +28,12 @@ export function createApp(options: AppOptions = {}) {
 
   const api = new Hono<AppEnv>()
     .get("/health", (c) => c.json({ ok: true }))
-    // Also proves the database answers. The deploy pipeline calls this after each release.
+    // Also proves the database answers. The deploy pipeline calls this after each release,
+    // and waits for the version it just deployed to be the one that answers.
     .get("/health/db", async (c) => {
       const db = await c.var.db();
       await db.execute(sql`select 1`);
-      return c.json({ ok: true });
+      return c.json({ ok: true, version: c.env.VERSION?.id ?? null });
     })
     .route("/me", meRoutes(auth.requireUser))
     .route("/consent", consentRoutes(auth.requireUser))

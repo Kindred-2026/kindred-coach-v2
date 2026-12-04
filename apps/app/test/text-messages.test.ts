@@ -2027,6 +2027,30 @@ describe("what the job makes of each answer from Telnyx", () => {
     await runAt(after(await dueAt(), 1));
     expect(h.telnyx.state.calls).toBe(1);
   });
+
+  it("leaves a number given while a text was being sent alone, whatever that text's answer", async () => {
+    const alex = await byText();
+    h.telnyx.reset();
+    const due = await dueAt();
+    // While the text to the old number waits for Telnyx's answer, the person gives a new
+    // number, confirms it and switches texts on for it. Then the old number's answer
+    // comes: it replied STOP.
+    const slowAnswer: SmsSender = {
+      async send() {
+        await confirmPhone(alex, OTHER_PHONE);
+        await save(alex, namingNumber(MORNING_BY_TEXT, OTHER_PHONE));
+        return { ok: false, code: "stopped_by_reply", again: false, gone: true };
+      },
+    };
+    await sendDueReminders(h.db, h.env, { now: after(due, 1), email: null, sms: slowAnswer });
+
+    expect(await deliveries()).toMatchObject([
+      { channel: "sms", status: "failed", reason: "stopped_by_reply" },
+    ]);
+    // What the old number said is not held against the new one.
+    expect(await settingsRow()).toMatchObject({ smsOn: true, smsStopped: null });
+    expect((await phoneRow())?.number).toBe(OTHER_PHONE);
+  });
 });
 
 describe("one route's trouble and the other route", () => {

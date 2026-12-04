@@ -27,6 +27,12 @@ describe("signed-out requests", () => {
   it("the database health check passes only when the database answers", async () => {
     const up = await h.browser().request("/api/health/db");
     expect(up.status).toBe(200);
+    expect(await up.json()).toEqual({ ok: true, version: null });
+
+    // Deployed, it names the version that answered, for the deploy pipeline to compare.
+    const deployed = { ...h.env, VERSION: { id: "3f1c0f5e-version" } };
+    const named = await h.app.request(`${APP_ORIGIN}/api/health/db`, {}, deployed);
+    expect(await named.json()).toEqual({ ok: true, version: "3f1c0f5e-version" });
 
     const unreachable = {
       ...h.env,

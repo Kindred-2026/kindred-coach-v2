@@ -33,6 +33,11 @@ export interface Bindings {
   SMS_FROM: string;
   /** Telnyx's public key, which proves a webhook came from Telnyx: 32 bytes in base64. */
   TELNYX_PUBLIC_KEY: string;
+  /**
+   * Which version of the Worker this is (Cloudflare's version metadata). Absent where
+   * there is no deployed version, as under `vitest`.
+   */
+  VERSION?: { id: string };
 }
 
 export interface Variables {
