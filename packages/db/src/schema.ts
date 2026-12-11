@@ -53,6 +53,11 @@ export const sessions = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     // Auth0's session id, used to honour back-channel logout.
     auth0Sid: text("auth0_sid"),
+    // When the person last proved who they are to Auth0, if Auth0 said (`auth_time`).
+    // It always says for a sign-in that asked for that proof afresh. An ordinary sign-in
+    // can be waved through on the strength of an earlier one, so this can be well before
+    // `created_at`. Changing how you sign in needs it to be recent.
+    authenticatedAt: timestamptz("authenticated_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
     expiresAt: timestamptz("expires_at").notNull(),

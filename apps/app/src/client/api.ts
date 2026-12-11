@@ -16,6 +16,7 @@ import type {
   ReminderTime,
   SmsReadiness,
 } from "../shared/reminders.ts";
+import type { SignInSettings } from "../shared/sign-in.ts";
 import type { AppType } from "../worker/app.ts";
 import { forgetEverythingKept } from "./kept-draft.ts";
 
@@ -96,6 +97,51 @@ export async function deleteAccount(): Promise<void> {
   if (res.status !== 200) throw await toApiError(res);
   forgetEverythingKept();
   window.location.assign((await res.json()).redirectTo);
+}
+
+/** How the signed-in person signs in, as Auth0 has it. */
+export async function fetchSignInSettings(): Promise<SignInSettings> {
+  const res = await api.api.account["sign-in"].$get();
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).signIn;
+}
+
+/**
+ * Where to send someone who must sign in again before changing how they sign in.
+ * `fresh=1` has Auth0 check them even if it still remembers them; they come back to
+ * the Account page.
+ */
+export const SIGN_IN_AGAIN_URL = `/auth/login?fresh=1&return_to=${encodeURIComponent("/account")}`;
+
+/** True when the server wants a sign-in from the last few minutes first. */
+export function needsSignInAgain(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "sign_in_again";
+}
+
+export async function saveUsername(username: string): Promise<string> {
+  const res = await api.api.account["sign-in"].username.$put({ json: { username } });
+  if (res.status !== 200) throw await toApiError(res);
+  return (await res.json()).username;
+}
+
+/** Leaves for Auth0's page for choosing a new password. */
+export async function changePassword(): Promise<void> {
+  const res = await api.api.account["sign-in"].password.$post();
+  if (res.status !== 200) throw await toApiError(res);
+  window.location.assign((await res.json()).redirectTo);
+}
+
+/** Leaves for Auth0's page for adding an authenticator app or a security key. */
+export async function addSecondStep(): Promise<void> {
+  const res = await api.api.account["sign-in"]["second-step"].$post();
+  if (res.status !== 200) throw await toApiError(res);
+  window.location.assign((await res.json()).redirectTo);
+}
+
+/** Removes a passkey or a second-step method from the person's login. */
+export async function removeSignInMethod(id: string): Promise<void> {
+  const res = await api.api.account["sign-in"].methods[":id"].$delete({ param: { id } });
+  if (res.status !== 204) throw await toApiError(res);
 }
 
 /** Ends the session here and at Auth0, then leaves the page. */

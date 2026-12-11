@@ -1,6 +1,7 @@
 import { CookieTransactionStore, ServerClient } from "@auth0/auth0-server-js";
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
+import { RECENT_SIGN_IN_SECONDS } from "../../shared/sign-in.ts";
 import type { AppEnv, Bindings } from "../env.ts";
 import { errorResponse } from "../errors.ts";
 import { describeError, log } from "../log.ts";
@@ -95,9 +96,24 @@ export function createAuth(options: AuthOptions = {}) {
   /** Rejects the request with 401 unless it carries a live session; sets `c.var.user`. */
   const requireUser = createMiddleware<AppEnv>(async (c, next) => {
     const { store, sessionCookie } = getRuntime(c.env);
-    const user = await store.currentUser(sessionCookie, c);
-    if (!user) return errorResponse(c, 401, "unauthenticated", "Sign in to continue.");
-    c.set("user", user);
+    const session = await store.currentUser(sessionCookie, c);
+    if (!session) return errorResponse(c, 401, "unauthenticated", "Sign in to continue.");
+    c.set("user", session.user);
+    c.set("authenticatedAt", session.authenticatedAt);
+    await next();
+  });
+
+  /**
+   * For changes to how a person signs in. A session lasts up to 30 days, and whoever
+   * holds one (a borrowed laptop, a copied cookie) must not be able to swap the
+   * password or take the second step away. So these need a sign-in from the last few
+   * minutes in which Auth0 checked the person again. Use after `requireUser`.
+   */
+  const requireRecentSignIn = createMiddleware<AppEnv>(async (c, next) => {
+    const at = c.var.authenticatedAt;
+    if (!at || Date.now() - at.getTime() > RECENT_SIGN_IN_SECONDS * 1000) {
+      return errorResponse(c, 403, "sign_in_again", "Sign in again to change how you sign in.");
+    }
     await next();
   });
 
@@ -121,7 +137,13 @@ export function createAuth(options: AuthOptions = {}) {
     .get("/login", async (c) => {
       const { client } = getRuntime(c.env);
       const returnTo = safeReturnPath(c.req.query("return_to"));
-      const url = await client.startInteractiveLogin({ appState: { returnTo } }, c);
+      // `fresh=1`: have Auth0 check the person again even if it still remembers them,
+      // and say when it did (`auth_time`). An ordinary sign-in asks for neither.
+      const fresh = c.req.query("fresh") === "1";
+      const url = await client.startInteractiveLogin(
+        { appState: { returnTo }, ...(fresh ? { authorizationParams: { max_age: 0 } } : {}) },
+        c,
+      );
       return c.redirect(url.href);
     })
     .get("/callback", async (c) => {
@@ -163,5 +185,5 @@ export function createAuth(options: AuthOptions = {}) {
       return c.body(null, 204);
     });
 
-  return { routes, requireUser, signOut };
+  return { routes, requireUser, requireRecentSignIn, signOut };
 }

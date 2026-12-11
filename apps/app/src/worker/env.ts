@@ -46,6 +46,11 @@ export interface Variables {
   db: () => Promise<Db>;
   /** Set by `requireUser`. */
   user: User;
+  /**
+   * Set by `requireUser`: when this person last proved who they are to Auth0, or null
+   * if Auth0 did not say.
+   */
+  authenticatedAt: Date | null;
 }
 
 export type AppEnv = { Bindings: Bindings; Variables: Variables };

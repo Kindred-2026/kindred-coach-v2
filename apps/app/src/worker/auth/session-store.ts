@@ -27,6 +27,32 @@ function newSessionId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * The `auth_time` of the sign-in that just finished, in seconds, or null.
+ *
+ * When this browser was already signed in as the same person, the SDK hands over the
+ * claims of the earlier session (ours hold only the subject) rather than the new ones.
+ * The new ID token is always there, though, and the SDK has checked its signature,
+ * issuer, audience and nonce before calling the store, so it is read directly.
+ */
+function authTimeOf(state: StateData, sub: string): number | null {
+  if (typeof state.user?.auth_time === "number") return state.user.auth_time;
+  const payload = state.idToken?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(
+      new TextDecoder().decode(Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0))),
+    ) as {
+      sub?: unknown;
+      auth_time?: unknown;
+    };
+    return claims.sub === sub && typeof claims.auth_time === "number" ? claims.auth_time : null;
+  } catch {
+    return null;
+  }
+}
+
 function requireContext(c: Ctx | undefined): Ctx {
   if (!c) throw new Error("Session access needs the request context");
   return c;
@@ -69,6 +95,14 @@ export class PostgresSessionStore extends AbstractStateStore<Ctx> {
     const expiresAt = new Date((state.internal.createdAt + SESSION_ABSOLUTE_SECONDS) * 1000);
     const email = typeof claims.email === "string" ? claims.email : null;
     const emailVerified = claims.email_verified === true;
+    // When Auth0 last checked the person, if it said. It always says when the sign-in
+    // asked for a fresh check (see `fresh` in auth/index.ts). A time in the future is
+    // not believed.
+    const authTime = authTimeOf(state, sub);
+    const authenticatedAt =
+      authTime !== null && authTime * 1000 <= Date.now() + 60_000
+        ? new Date(authTime * 1000)
+        : null;
 
     const db = await c.var.db();
     await db.transaction(async (tx) => {
@@ -95,6 +129,7 @@ export class PostgresSessionStore extends AbstractStateStore<Ctx> {
         id,
         userId: user.id,
         auth0Sid: state.internal.sid,
+        authenticatedAt,
         expiresAt,
       });
     });
@@ -161,13 +196,23 @@ export class PostgresSessionStore extends AbstractStateStore<Ctx> {
   /**
    * The signed-in user for this request, or null. One query; no call to Auth0.
    * A request with no session cookie never touches the database.
+   *
+   * `authenticatedAt` is when they last proved who they are to Auth0, or null if
+   * Auth0 did not say. It is not when this session began.
    */
-  async currentUser(identifier: string, c: Ctx): Promise<User | null> {
+  async currentUser(
+    identifier: string,
+    c: Ctx,
+  ): Promise<{ user: User; authenticatedAt: Date | null } | null> {
     const id = await this.#readSessionId(identifier, c);
     if (!id) return null;
     const db = await c.var.db();
     const [row] = await db
-      .select({ user: users, lastSeenAt: sessions.lastSeenAt })
+      .select({
+        user: users,
+        lastSeenAt: sessions.lastSeenAt,
+        authenticatedAt: sessions.authenticatedAt,
+      })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
       .where(and(eq(sessions.id, id), liveSession()));
@@ -175,7 +220,7 @@ export class PostgresSessionStore extends AbstractStateStore<Ctx> {
     if (Date.now() - row.lastSeenAt.getTime() > TOUCH_AFTER_SECONDS * 1000) {
       await db.update(sessions).set({ lastSeenAt: sql`now()` }).where(eq(sessions.id, id));
     }
-    return row.user;
+    return { user: row.user, authenticatedAt: row.authenticatedAt };
   }
 
   async #readSessionId(identifier: string, c: Ctx): Promise<string | undefined> {
