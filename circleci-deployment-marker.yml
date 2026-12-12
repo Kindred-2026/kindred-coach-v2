@@ -1,0 +1,45 @@
+# CircleCI runs the same gate as Buildkite's check step. It never deploys.
+version: 2.1
+
+jobs:
+  check:
+    docker:
+      # cimg/node:24 is the major in .node-version and includes git, npm and yarn.
+      # It runs as the unprivileged circleci user, so pnpm's global prefix is set
+      # below to a directory that user can write to.
+      - image: cimg/node:24
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
+    services:
+      postgres:
+        image: postgres:18
+        environment:
+          POSTGRES_USER: kindred
+          POSTGRES_PASSWORD: kindred
+          POSTGRES_DB: kindred
+        options: >-
+          --health-cmd "pg_isready -U kindred -d kindred"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - checkout
+      # node-setup.sh checks the Node major, installs the pinned pnpm into the
+      # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
+      # the full gate, including the migration/schema check.
+      - run:
+          name: Lint, types, tests, build, migrations
+          command: bash .buildkite/steps/check.sh
+
+workflows:
+  version: 2
+  check:
+    jobs:
+      - check:
+          # Buildkite skips its check on tags; do the same here.
+          filters:
+            tags:
+              ignore: /.*
