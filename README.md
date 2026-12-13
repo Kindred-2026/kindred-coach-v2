@@ -1087,6 +1087,32 @@ proves nothing about the new one. The Worker learns its own version id from the
 from the file `wrangler deploy` writes (`WRANGLER_OUTPUT_FILE_PATH`). The check only
 proves the new Worker runs and the database answers `select 1`.
 
+### CircleCI additionally
+
+CircleCI can run the same check gate as a second provider. It never deploys:
+Buildkite stays the only place that ships to production.
+
+1. The config is in this change. The job runs `.buildkite/steps/check.sh` in Node 24
+   beside Postgres 18, so it checks the same things as the Buildkite check step:
+   lint, types, tests, build, and that the generated migrations match the schema.
+2. In CircleCI, add the GitHub repository as a project. Connect the GitHub app or
+   OAuth, choose the repository, and turn on "build for all branches" if you want
+   pushes to non-default branches to run too. The config skips tag builds, matching
+   the Buildkite check step.
+3. The job needs no secrets and no deploy credentials. Do not add a deploy job or
+   copy the Buildkite deploy secrets into CircleCI.
+4. Both providers then run on every pull request and push to a branch. That is
+   deliberate redundancy, but it doubles CI minutes. Add both to branch protection
+   only if you want both to block a merge; otherwise leave CircleCI advisory.
+5. To stop the duplicate cost, disable the CircleCI project or the Buildkite pipeline
+   at the provider. Do not delete the config or pipeline file; the other provider
+   still gates the change.
+
+The Buildkite account connection is in "Buildkite and GitHub" above: create the
+pipeline, upload `.buildkite/pipeline.yml`, set the four settings and the secrets,
+and add the GitHub webhook. The pipeline file is already in `main`; if your checkout
+predates it, merge that change first.
+
 ### 8. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag each time

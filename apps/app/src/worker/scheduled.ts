@@ -69,6 +69,11 @@ export async function runScheduled(env: Bindings, options: ScheduledOptions = {}
     await job("phone_code_records_forgotten", async () => ({
       count: await forgetOldPhoneCodes(db),
     }));
+  }).catch((err: unknown) => {
+    // Each job logs its own failure. What arrives here is the database refusing the
+    // connection before any job began, which would otherwise leave no line in our logs.
+    log.error("scheduled.failed", { job: "database", ...describeError(err) });
+    throw err;
   });
 
   if (failed) throw new Error("A scheduled job failed");

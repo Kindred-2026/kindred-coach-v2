@@ -4,6 +4,11 @@ import pg from "pg";
 import type { AppEnv } from "./env.ts";
 import { describeError, log } from "./log.ts";
 
+/** How long the database is given to accept a new connection. */
+const CONNECT_TIMEOUT = 10 * 1000;
+/** How long the database is given to answer one query. */
+const QUERY_TIMEOUT = 20 * 1000;
+
 /**
  * Opens one connection and returns it with the function that closes it.
  *
@@ -11,9 +16,16 @@ import { describeError, log } from "./log.ts";
  * "error" event. With no listener that event is thrown as an uncaught exception.
  * The next query on the connection fails in the normal way, so logging is enough.
  * Closing the connection ourselves also raises the event; that one is expected.
+ *
+ * Both waits have a limit. A database that has stopped answering then fails the
+ * request with an error that is logged, instead of holding it until Cloudflare ends it.
  */
 async function open(connectionString: string): Promise<{ db: Db; close: () => Promise<void> }> {
-  const client = new pg.Client({ connectionString });
+  const client = new pg.Client({
+    connectionString,
+    connectionTimeoutMillis: CONNECT_TIMEOUT,
+    query_timeout: QUERY_TIMEOUT,
+  });
   let closing = false;
   client.on("error", (err) => {
     if (!closing) log.warn("db.connection_error", describeError(err));

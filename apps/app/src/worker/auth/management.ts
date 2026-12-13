@@ -10,13 +10,20 @@ export class Auth0ManagementError extends Error {
   }
 }
 
-interface ManagementToken {
-  token: string;
-  /** Seconds the token is good for, as Auth0 states it. */
-  expiresIn: number;
-}
+/**
+ * How long Auth0 is given to answer one request. A request that gets no answer in
+ * time throws, and the caller records it as Auth0 being unreachable.
+ */
+const ANSWER_TIMEOUT = 10 * 1000;
 
-async function requestManagementToken(
+/**
+ * Removes a person's login from Auth0. Succeeds if the login is already gone.
+ *
+ * The app's own Auth0 application must be authorised for the Auth0 Management API
+ * with the `delete:users` permission (see the README). `AUTH0_DOMAIN` must be the
+ * tenant's own domain, not a custom login domain.
+ */
+export async function deleteAuth0User(
   config: Auth0Config,
   fetchImpl: typeof fetch,
 ): Promise<ManagementToken> {
@@ -30,6 +37,7 @@ async function requestManagementToken(
       client_secret: config.AUTH0_CLIENT_SECRET,
       audience: `${base}/api/v2/`,
     }),
+    signal: AbortSignal.timeout(ANSWER_TIMEOUT),
   });
   if (!response.ok) throw new Auth0ManagementError(`auth0_token_${response.status}`);
   const body = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
