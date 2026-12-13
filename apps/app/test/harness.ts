@@ -145,6 +145,7 @@ export async function createHarness(options: { auth0Domain?: string } = {}) {
       auth0.network.down = false;
       auth0.management.authorised = true;
       auth0.deletedUsers.length = 0;
+      auth0.resetManagement();
       anthropic.reset();
       email.reset();
       telnyx.reset();

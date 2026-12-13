@@ -50,6 +50,13 @@
       "when": 1795804900051,
       "tag": "0006_text_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796985150039,
+      "tag": "0007_sign_in_recency",
+      "breakpoints": true
     }
   ]
 }

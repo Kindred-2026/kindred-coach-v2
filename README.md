@@ -729,6 +729,44 @@ deletions still remove everything from our database but stay listed in
 `AUTH0_DOMAIN` must be the tenant's own domain (`something.ca.auth0.com`), not a custom
 login domain.
 
+#### How people sign in, and the Account page's "How you sign in"
+
+The Account page lets a person choose a username, change their password, remove a
+passkey, and add or remove ways of passing the second step. All of it is held by Auth0;
+the app only lists what exists and starts each change, and the password, passkey or code
+is entered on Auth0's own pages. The code is in `src/worker/auth/management.ts` and
+`src/worker/routes/account.ts`.
+
+In the tenant:
+
+- **Authentication Profile**: Identifier First. Passkeys need it.
+- **Database connection**: attributes switched on, with email and username both usable
+  to sign in (username optional, 3 to 30 characters, not in the form of an email address
+  or phone number: the app's own rule in `src/shared/sign-in.ts` matches this), and
+  passkeys enabled with passwords left on.
+- **Multi-factor authentication**: One-time Password, Email and WebAuthn with FIDO
+  Security Keys enabled. The Account page knows these three and ignores any other.
+- **Management API permissions** for the app's application, besides `delete:users`:
+  `read:users`, `update:users`, `read:authentication_methods`,
+  `delete:authentication_methods`, `create:guardian_enrollment_tickets` and
+  `create:user_tickets`. Without them the page says sign-in settings are unavailable and
+  the logs carry `account.sign_in_unavailable` with a code such as
+  `auth0_read_methods_403`. `update:users` and `read:users` reach every user in the
+  tenant, so the application's secret is worth more to a thief than it was with
+  `delete:users` alone.
+
+Two rules the app keeps, both tested in `test/sign-in-settings.test.ts`:
+
+- **A change needs a sign-in from the last ten minutes.** Sessions last up to 30 days, and
+  holding one must not be enough to swap the password or take the second step away. The
+  page sends the person to `/auth/login?fresh=1`, which has Auth0 check them again
+  (`max_age=0`) and say when it did; that time is kept on the session
+  (`sessions.authenticated_at`).
+- **Nobody is left with fewer than two ways of passing the second step.** A code by email
+  counts as one for anyone whose address is confirmed.
+
+When Auth0 asks for the second step is decided in the tenant, not here.
+
 ### 4. Anthropic
 
 1. In the Claude Console, create a workspace for this app alone, so its spending and

@@ -12,7 +12,26 @@ export interface FakeIdentity {
   email_verified?: boolean;
   name?: string;
   picture?: string;
+  /** When Auth0 last checked the person, in seconds. Set by `approve`, or by a test. */
+  auth_time?: number;
 }
+
+/** A passkey or second-step method, as Auth0's management API lists it. */
+export interface FakeMethod {
+  id: string;
+  type: string;
+  name?: string;
+  created_at?: string;
+  confirmed?: boolean;
+}
+
+/** What Auth0 holds about one login, beyond what it puts in the ID token. */
+export interface FakeLogin {
+  username?: string;
+  methods: FakeMethod[];
+}
+
+const DATABASE_CONNECTION = "Username-Password-Authentication";
 
 interface PendingCode {
   identity: FakeIdentity;
@@ -37,6 +56,20 @@ export async function createFakeAuth0() {
   const management = { authorised: true };
   const managementTokens = new Set<string>();
   const deletedUsers: string[] = [];
+  // The management API's view of each login, by Auth0 user id. Tests fill it in.
+  const logins = new Map<string, FakeLogin>();
+  // The one-time pages Auth0 was asked to open, and for whom.
+  const tickets: { kind: "password" | "second_step"; sub: string; resultUrl?: string }[] = [];
+  // Set to a host to make Auth0 answer with a ticket that leads somewhere else.
+  const ticketHost: { override: string | null } = { override: null };
+  const loginOf = (sub: string): FakeLogin => {
+    let login = logins.get(sub);
+    if (!login) {
+      login = { methods: [] };
+      logins.set(sub, login);
+    }
+    return login;
+  };
 
   const sign = (claims: Record<string, unknown>) =>
     new SignJWT(claims)
@@ -118,11 +151,91 @@ export async function createFakeAuth0() {
       });
     }
 
-    if (url.pathname.startsWith("/api/v2/users/") && request.method === "DELETE") {
+    if (url.pathname.startsWith("/api/v2/")) {
       const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
       if (!managementTokens.has(token)) return json({ error: "Unauthorized" }, 401);
-      deletedUsers.push(decodeURIComponent(url.pathname.slice("/api/v2/users/".length)));
-      return new Response(null, { status: 204 });
+      // A permission taken away in the dashboard after the token was issued.
+      if (!management.authorised) return json({ error: "Forbidden" }, 403);
+      const ticketOrigin = `https://${ticketHost.override ?? AUTH0_DOMAIN}`;
+
+      if (url.pathname === "/api/v2/guardian/enrollments/ticket" && request.method === "POST") {
+        const body = (await request.json()) as { user_id: string };
+        tickets.push({ kind: "second_step", sub: body.user_id });
+        const id = randomUUID();
+        return json({ ticket_id: id, ticket_url: `${ticketOrigin}/mfa/enrollment?ticket=${id}` });
+      }
+
+      if (url.pathname === "/api/v2/tickets/password-change" && request.method === "POST") {
+        const body = (await request.json()) as { user_id: string; result_url?: string };
+        tickets.push({
+          kind: "password",
+          sub: body.user_id,
+          ...(body.result_url === undefined ? {} : { resultUrl: body.result_url }),
+        });
+        return json({ ticket: `${ticketOrigin}/u/reset-verify?ticket=${randomUUID()}#` }, 201);
+      }
+
+      const [, encodedSub, part, encodedMethodId] =
+        /^\/api\/v2\/users\/([^/]+)(?:\/(authentication-methods)(?:\/([^/]+))?)?$/.exec(
+          url.pathname,
+        ) ?? [];
+      if (encodedSub === undefined) return json({ error: "not_found" }, 404);
+      const sub = decodeURIComponent(encodedSub);
+
+      if (part === undefined && request.method === "DELETE") {
+        deletedUsers.push(sub);
+        logins.delete(sub);
+        return new Response(null, { status: 204 });
+      }
+
+      if (part === undefined && request.method === "GET") {
+        const login = loginOf(sub);
+        const provider = sub.split("|")[0] ?? "";
+        return json({
+          ...(login.username === undefined ? {} : { username: login.username }),
+          identities: [
+            {
+              provider,
+              connection: provider === "auth0" ? DATABASE_CONNECTION : provider,
+              isSocial: provider !== "auth0",
+            },
+          ],
+        });
+      }
+
+      if (part === undefined && request.method === "PATCH") {
+        const body = (await request.json()) as { username?: string; connection?: string };
+        if (body.connection !== DATABASE_CONNECTION || body.username === undefined) {
+          return json({ statusCode: 400, message: "Payload validation error" }, 400);
+        }
+        const wanted = body.username.toLowerCase();
+        for (const [other, login] of logins) {
+          if (other !== sub && login.username?.toLowerCase() === wanted) {
+            return json(
+              { statusCode: 400, message: "The specified new username already exists" },
+              400,
+            );
+          }
+        }
+        loginOf(sub).username = body.username;
+        return json({ user_id: sub, username: body.username });
+      }
+
+      if (part === "authentication-methods" && encodedMethodId === undefined) {
+        if (request.method === "GET") return json(loginOf(sub).methods);
+        return json({ error: "not_found" }, 404);
+      }
+
+      if (part === "authentication-methods" && request.method === "DELETE") {
+        const login = loginOf(sub);
+        const methodId = decodeURIComponent(encodedMethodId ?? "");
+        const before = login.methods.length;
+        login.methods = login.methods.filter((method) => method.id !== methodId);
+        if (login.methods.length === before) return json({ error: "not_found" }, 404);
+        return new Response(null, { status: 204 });
+      }
+
+      return json({ error: "not_found" }, 404);
     }
 
     return json({ error: "not_found" }, 404);
@@ -136,6 +249,18 @@ export async function createFakeAuth0() {
     management,
     /** The Auth0 user ids the app has asked Auth0 to delete. */
     deletedUsers,
+    /** What Auth0 holds about a login: its username, passkeys and second-step methods. */
+    login: loginOf,
+    /** The one-time pages the app asked Auth0 to open. */
+    tickets,
+    ticketHost,
+    /** Forgets every login, ticket and issued management token, as between tests. */
+    resetManagement() {
+      logins.clear();
+      tickets.length = 0;
+      ticketHost.override = null;
+      managementTokens.clear();
+    },
     /**
      * Plays the part of the Auth0 login page: given the URL the app redirected the
      * browser to, "signs in" as `identity` and returns the query string Auth0 would
@@ -150,7 +275,17 @@ export async function createFakeAuth0() {
       }
       const code = randomUUID();
       const sid = `sid-${randomUUID()}`;
-      codes.set(code, { identity, codeChallenge, nonce: url.searchParams.get("nonce"), sid });
+      // Asked to check the person again (`max_age`), Auth0 does, and says when it did.
+      // Otherwise it may be going on a sign-in from earlier, and here it does not say.
+      const checkedAgain = url.searchParams.has("max_age");
+      codes.set(code, {
+        identity: checkedAgain
+          ? { ...identity, auth_time: Math.floor(Date.now() / 1000) }
+          : identity,
+        codeChallenge,
+        nonce: url.searchParams.get("nonce"),
+        sid,
+      });
       const query = new URLSearchParams({ code, ...(state ? { state } : {}) });
       return { query: query.toString(), sid };
     },

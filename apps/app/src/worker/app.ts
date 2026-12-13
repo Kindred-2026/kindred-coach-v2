@@ -41,6 +41,7 @@ export function createApp(options: AppOptions = {}) {
       "/account",
       accountRoutes({
         requireUser: auth.requireUser,
+        requireRecentSignIn: auth.requireRecentSignIn,
         signOut: auth.signOut,
         fetch: network,
       }),

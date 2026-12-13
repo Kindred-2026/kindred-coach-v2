@@ -6,6 +6,7 @@ import { regionName } from "../../shared/regions.ts";
 import { withdrawConsent } from "../api.ts";
 import { DeleteAccount, DownloadMyData } from "../components/data-controls.tsx";
 import { quietButton } from "../components/entry.tsx";
+import { SignInSettings } from "../components/sign-in-settings.tsx";
 import { meQueryKey, useProfile } from "../session.ts";
 
 /** Where a person sees what is held about them and takes it away or removes it. */
@@ -22,6 +23,13 @@ export function Account() {
           <dt className="text-stone-500">Lives in</dt>
           <dd>{regionName(profile.region) ?? "Not provided"}</dd>
         </dl>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold">How you sign in</h2>
+        <div className="mt-3">
+          <SignInSettings />
+        </div>
       </section>
 
       <section>
