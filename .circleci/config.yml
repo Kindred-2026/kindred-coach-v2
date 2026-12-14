@@ -1,4 +1,5 @@
-# CircleCI runs the same gate as Buildkite's check step. It never deploys.
+# CircleCI runs the same gate as Buildkite's check step, plus the suite through
+# Smarter Testing. It never deploys.
 version: 2.1
 
 jobs:
@@ -8,10 +9,8 @@ jobs:
       # It runs as the unprivileged circleci user, so pnpm's global prefix is set
       # below to a directory that user can write to.
       - image: cimg/node:24
-      # Postgres as a secondary container, reachable on localhost:5432. CircleCI
-      # 2.1 rejects `options` on a service image, and the job-level `services`
-      # key with health options is what failed validation; the wait step below
-      # keeps the readiness guarantee the health check gave.
+      # Postgres as a secondary container, reachable on localhost:5432. The wait
+      # step keeps the readiness guarantee the old health check gave.
       - image: postgres:18
         environment:
           POSTGRES_USER: kindred
@@ -21,11 +20,13 @@ jobs:
       CI: "true"
       NPM_CONFIG_PREFIX: /home/circleci/.npm-global
       PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
+      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
+      # Tests run in the separate `test` job through Smarter Testing, so the
+      # shared gate skips them here. Buildkite does not set this and still runs
+      # them.
+      SKIP_TESTS: "1"
     steps:
       - checkout
-      # CircleCI 2.1 has no health check for a secondary image, so wait for the
-      # port before the gate connects to it.
       - run:
           name: Wait for Postgres
           command: |
@@ -39,10 +40,55 @@ jobs:
             exit 1
       # node-setup.sh checks the Node major, installs the pinned pnpm into the
       # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
-      # the full gate, including the migration/schema check.
+      # the gate, minus the tests the `test` job owns.
       - run:
-          name: Lint, types, tests, build, migrations
+          name: Lint, types, build, migrations
           command: bash .buildkite/steps/check.sh
+
+  test:
+    docker:
+      - image: cimg/node:24
+      - image: postgres:18
+        environment:
+          POSTGRES_USER: kindred
+          POSTGRES_PASSWORD: kindred
+          POSTGRES_DB: kindred
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
+      # Read access to the CircleCI API, set as a project environment variable.
+      # Never commit a token.
+      CIRCLE_TOKEN: ${CIRCLE_TOKEN}
+    # Static splitting across nodes using timing from previous runs (free).
+    parallelism: 2
+    steps:
+      - checkout
+      - run:
+          name: Wait for Postgres
+          command: |
+            for attempt in $(seq 1 60); do
+              if (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "Postgres did not accept connections on localhost:5432"
+            exit 1
+      - run:
+          name: Run Smarter Testing suite
+          command: |
+            if [ ! -x /home/circleci/.local/bin/circleci ]; then
+              mkdir -p /home/circleci/.local/bin
+              curl -sSL https://github.com/CircleCI-Public/circleci-cli/releases/download/v1.23.0/circleci-cli_1.23.0_linux_amd64.tar.gz | tar xz -C /tmp
+              install -m 0755 /tmp/circleci /home/circleci/.local/bin/circleci
+            fi
+            export PATH="/home/circleci/.local/bin:$PATH"
+            # Install pnpm and dependencies before the suite runs: its discover
+            # command needs the vitest binary in node_modules.
+            source .buildkite/steps/node-setup.sh
+            circleci testsuite run "ci tests"
 
 workflows:
   version: 2
@@ -50,6 +96,10 @@ workflows:
     jobs:
       - check:
           # Buildkite skips its check on tags; do the same here.
+          filters:
+            tags:
+              ignore: /.*
+      - test:
           filters:
             tags:
               ignore: /.*
