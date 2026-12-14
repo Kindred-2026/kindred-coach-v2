@@ -8,25 +8,35 @@ jobs:
       # It runs as the unprivileged circleci user, so pnpm's global prefix is set
       # below to a directory that user can write to.
       - image: cimg/node:24
-    environment:
-      CI: "true"
-      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
-      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
-    services:
-      postgres:
-        image: postgres:18
+      # Postgres as a secondary container, reachable on localhost:5432. CircleCI
+      # 2.1 rejects `options` on a service image, and the job-level `services`
+      # key with health options is what failed validation; the wait step below
+      # keeps the readiness guarantee the health check gave.
+      - image: postgres:18
         environment:
           POSTGRES_USER: kindred
           POSTGRES_PASSWORD: kindred
           POSTGRES_DB: kindred
-        options: >-
-          --health-cmd "pg_isready -U kindred -d kindred"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
     steps:
       - checkout
+      # CircleCI 2.1 has no health check for a secondary image, so wait for the
+      # port before the gate connects to it.
+      - run:
+          name: Wait for Postgres
+          command: |
+            for attempt in $(seq 1 60); do
+              if (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "Postgres did not accept connections on localhost:5432"
+            exit 1
       # node-setup.sh checks the Node major, installs the pinned pnpm into the
       # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
       # the full gate, including the migration/schema check.
