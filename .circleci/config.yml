@@ -80,9 +80,11 @@ jobs:
           name: Run Smarter Testing suite
           command: |
             if [ ! -x /home/circleci/.local/bin/circleci ]; then
-              mkdir -p /home/circleci/.local/bin
-              curl -sSL https://github.com/CircleCI-Public/circleci-cli/releases/download/v1.23.0/circleci-cli_1.23.0_linux_amd64.tar.gz | tar xz -C /tmp
-              install -m 0755 /tmp/circleci /home/circleci/.local/bin/circleci
+              mkdir -p /home/circleci/.local/bin /tmp/ci-cli
+              curl -sSL https://github.com/CircleCI-Public/circleci-cli/releases/download/v1.23.0/circleci-cli_1.23.0_linux_amd64.tar.gz -o /tmp/ci-cli.tar.gz
+              tar xzf /tmp/ci-cli.tar.gz -C /tmp/ci-cli
+              cli_bin="$(find /tmp/ci-cli -type f -name circleci | head -n 1)"
+              install -m 0755 "$cli_bin" /home/circleci/.local/bin/circleci
             fi
             export PATH="/home/circleci/.local/bin:$PATH"
             # Install pnpm and dependencies before the suite runs: its discover
