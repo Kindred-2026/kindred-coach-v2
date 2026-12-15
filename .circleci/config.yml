@@ -20,7 +20,7 @@ jobs:
       CI: "true"
       NPM_CONFIG_PREFIX: /home/circleci/.npm-global
       PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
+      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
       # Tests run in the separate `test` job through Smarter Testing, so the
       # shared gate skips them here. Buildkite does not set this and still runs
       # them.
@@ -57,7 +57,7 @@ jobs:
       CI: "true"
       NPM_CONFIG_PREFIX: /home/circleci/.npm-global
       PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      TEST_DATABASE_URL: postgres://kindred:***@localhost:5432/kindred_test
+      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
       # Read access to the CircleCI API, set as a project environment variable.
       # Never commit a token.
       CIRCLE_TOKEN: ${CIRCLE_TOKEN}
@@ -65,25 +65,8 @@ jobs:
     parallelism: 2
     steps:
       - checkout
-      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
-    steps:
-      - checkout
       # CircleCI 2.1 has no health check for a secondary image, so wait for the
       # port before the gate connects to it.
-      - run:
-          name: Wait for Postgres
-          command: |
-            for attempt in $(seq 1 60); do
-              if (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
-                exit 0
-              fi
-              sleep 1
-            done
-            echo "Postgres did not accept connections on localhost:5432"
-            exit 1
-      # node-setup.sh checks the Node major, installs the pinned pnpm into the
-      # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
-      # the full gate, including the migration/schema check.
       - run:
           name: Wait for Postgres
           command: |
