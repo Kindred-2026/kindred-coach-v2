@@ -1,0 +1,45 @@
+# The deploy pipeline: what CircleCI runs when someone picks "Deploy" /
+# "Promote" for a version in the Deploys UI. It must be designated as the
+# project's deploy pipeline in Project Settings -> Deploys to be offered
+# there. The ordinary path to production stays the push to main
+# (.circleci/config.yml); this pipeline re-deploys a known version by its
+# marker, applying that commit's migrations first (schema first, code second).
+version: 2.1
+
+jobs:
+  deploy-version:
+    docker:
+      - image: cimg/node:24
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TARGET_VERSION: << pipeline.deploy.target_version >>
+    steps:
+      - checkout
+      - run:
+          name: Plan the release
+          command: |
+            circleci run release plan kindred-promote \
+              --environment-name=<< pipeline.deploy.environment_name >> \
+              --component-name=<< pipeline.deploy.component_name >> \
+              --target-version=<< pipeline.deploy.target_version >>
+      - run:
+          name: Migrate, build, deploy, health check
+          command: bash .circleci/scripts/deploy-version.sh --with-migrations
+      - run:
+          name: Mark the release succeeded
+          command: circleci run release update kindred-promote --status=SUCCESS
+          when: on_success
+      - run:
+          name: Mark the release failed
+          command: circleci run release update kindred-promote --status=FAILED
+          when: on_fail
+
+workflows:
+  deploy:
+    jobs:
+      - deploy-version:
+          context: kindred-deploy
+          # Same queue as push deploys and rollbacks: one at a time, in order.
+          serial-group: << pipeline.project.slug >>/deploy-production

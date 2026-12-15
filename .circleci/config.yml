@@ -1,5 +1,8 @@
-# CircleCI runs the same gate as Buildkite's check step, plus the suite through
-# Smarter Testing. It never deploys.
+# CircleCI runs the gate (Buildkite's check step plus the suite through Smarter
+# Testing) on every branch, and is the production deployer: pushes to main run
+# migrate -> build -> wrangler deploy -> version-aware health check, tracked
+# with deploy markers and release validation. .circleci/deploy.yml and
+# .circleci/rollback.yml are the pipelines the Deploys UI triggers.
 version: 2.1
 
 jobs:
@@ -94,6 +97,72 @@ jobs:
             source .buildkite/steps/node-setup.sh
             circleci testsuite run "ci tests"
 
+  # Puts the commit that was just checked into production, reusing Buildkite's
+  # deploy script unchanged so the deploy logic cannot drift between providers.
+  # Secrets come from the kindred-deploy context, which only this job and the
+  # UI-triggered deploy/rollback pipelines reference — the check and test jobs
+  # never see them. DEPLOY_ENABLED ("true"/"false", in the same context) is the
+  # cutover switch, mirroring Buildkite's setting of the same name.
+  deploy:
+    docker:
+      - image: cimg/node:24
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - checkout
+      - run:
+          name: Stop here unless deploys are switched on
+          command: |
+            if [ "${DEPLOY_ENABLED:-false}" != "true" ]; then
+              echo "DEPLOY_ENABLED is not \"true\" in the kindred-deploy context; not deploying."
+              circleci-agent step halt
+            fi
+      # The marker's version is the short commit SHA: it names the exact code,
+      # and the rollback/deploy pipelines resolve it straight back to a commit.
+      - run:
+          name: Plan the release
+          command: |
+            circleci run release plan kindred-app-release \
+              --environment-name=production \
+              --component-name=kindred-coach \
+              --target-version="${CIRCLE_SHA1:0:7}"
+      - run:
+          name: Migrate, build, deploy, health check
+          command: bash .buildkite/steps/deploy.sh
+      - run:
+          name: Mark the release running
+          command: circleci run release update kindred-app-release --status=running
+      # SUCCESS is not set here: the release job below owns it, after the
+      # validation window. FAILED is set so a broken deploy shows up at once.
+      - run:
+          name: Mark the release failed
+          command: circleci run release update kindred-app-release --status=FAILED
+          when: on_fail
+
+  # Copies every branch and tag to GitLab, with Buildkite's script. The SSH key
+  # and settings live in the kindred-mirror context; main only, so a pull
+  # request can never run its own version of the script with the key present.
+  mirror:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - run:
+          name: Mirror to GitLab
+          command: bash .buildkite/steps/mirror.sh
+
+  # The release job: owns the release's SUCCESS after the validation window,
+  # and rolls back automatically (via .circleci/rollback.yml, once designated)
+  # when validation fails.
+  release-kindred-coach:
+    type: release
+    plan_name: kindred-app-release
+    validation:
+      enabled: true
+      auto_rollback_on_failure: true
+
 workflows:
   version: 2
   check:
@@ -107,3 +176,23 @@ workflows:
           filters:
             tags:
               ignore: /.*
+      # Deploys: pushes to main only — never a run someone started by hand or
+      # through the API (same rule as Buildkite's build.source_event == "push").
+      # serial-group keeps deploys one at a time, in order, org-wide; a deploy
+      # from an older pipeline is skipped if a newer one is already queued.
+      - deploy:
+          context: kindred-deploy
+          requires:
+            - check
+            - test
+          serial-group: << pipeline.project.slug >>/deploy-production
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+      - release-kindred-coach:
+          requires:
+            - deploy
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+      # The mirror runs beside the deploy, as in Buildkite: a mirror failure
+      # fails the build but never blocks or delays the deploy.
+      - mirror:
+          context: kindred-mirror
+          filters: pipeline.git.branch == "main"

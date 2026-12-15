@@ -1,4 +1,8 @@
-# CircleCI runs the same gate as Buildkite's check step. It never deploys.
+# CircleCI runs the gate (Buildkite's check step plus the suite through Smarter
+# Testing) on every branch, and is the production deployer: pushes to main run
+# migrate -> build -> wrangler deploy -> version-aware health check, tracked
+# with deploy markers and release validation. .circleci/deploy.yml and
+# .circleci/rollback.yml are the pipelines the Deploys UI triggers.
 version: 2.1
 
 jobs:
@@ -8,10 +12,8 @@ jobs:
       # It runs as the unprivileged circleci user, so pnpm's global prefix is set
       # below to a directory that user can write to.
       - image: cimg/node:24
-      # Postgres as a secondary container, reachable on localhost:5432. CircleCI
-      # 2.1 rejects `options` on a service image, and the job-level `services`
-      # key with health options is what failed validation; the wait step below
-      # keeps the readiness guarantee the health check gave.
+      # Postgres as a secondary container, reachable on localhost:5432. The wait
+      # step keeps the readiness guarantee the old health check gave.
       - image: postgres:18
         environment:
           POSTGRES_USER: kindred
@@ -22,6 +24,48 @@ jobs:
       NPM_CONFIG_PREFIX: /home/circleci/.npm-global
       PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
+      # Tests run in the separate `test` job through Smarter Testing, so the
+      # shared gate skips them here. Buildkite does not set this and still runs
+      # them.
+      SKIP_TESTS: "1"
+    steps:
+      - checkout
+      - run:
+          name: Wait for Postgres
+          command: |
+            for attempt in $(seq 1 60); do
+              if (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "Postgres did not accept connections on localhost:5432"
+            exit 1
+      # node-setup.sh checks the Node major, installs the pinned pnpm into the
+      # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
+      # the gate, minus the tests the `test` job owns.
+      - run:
+          name: Lint, types, build, migrations
+          command: bash .buildkite/steps/check.sh
+
+  test:
+    docker:
+      - image: cimg/node:24
+      - image: postgres:18
+        environment:
+          POSTGRES_USER: kindred
+          POSTGRES_PASSWORD: kindred
+          POSTGRES_DB: kindred
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TEST_DATABASE_URL: postgres://kindred:kindred@localhost:5432/kindred_test
+      # Read access to the CircleCI API, set as a project environment variable.
+      # Never commit a token.
+      CIRCLE_TOKEN: ${CIRCLE_TOKEN}
+    # Static splitting across nodes using timing from previous runs (free).
+    parallelism: 2
     steps:
       - checkout
       # CircleCI 2.1 has no health check for a secondary image, so wait for the
@@ -37,12 +81,87 @@ jobs:
             done
             echo "Postgres did not accept connections on localhost:5432"
             exit 1
-      # node-setup.sh checks the Node major, installs the pinned pnpm into the
-      # prefix above, and runs pnpm install --frozen-lockfile. check.sh then runs
-      # the full gate, including the migration/schema check.
       - run:
-          name: Lint, types, tests, build, migrations
-          command: bash .buildkite/steps/check.sh
+          name: Run Smarter Testing suite
+          command: |
+            if [ ! -x /home/circleci/.local/bin/circleci ]; then
+              mkdir -p /home/circleci/.local/bin /tmp/ci-cli
+              curl -sSL https://github.com/CircleCI-Public/circleci-cli/releases/download/v1.23.0/circleci-cli_1.23.0_linux_amd64.tar.gz -o /tmp/ci-cli.tar.gz
+              tar xzf /tmp/ci-cli.tar.gz -C /tmp/ci-cli
+              cli_bin="$(find /tmp/ci-cli -type f -name circleci | head -n 1)"
+              install -m 0755 "$cli_bin" /home/circleci/.local/bin/circleci
+            fi
+            export PATH="/home/circleci/.local/bin:$PATH"
+            # Install pnpm and dependencies before the suite runs: its discover
+            # command needs the vitest binary in node_modules.
+            source .buildkite/steps/node-setup.sh
+            circleci testsuite run "ci tests"
+
+  # Puts the commit that was just checked into production, reusing Buildkite's
+  # deploy script unchanged so the deploy logic cannot drift between providers.
+  # Secrets come from the kindred-deploy context, which only this job and the
+  # UI-triggered deploy/rollback pipelines reference — the check and test jobs
+  # never see them. DEPLOY_ENABLED ("true"/"false", in the same context) is the
+  # cutover switch, mirroring Buildkite's setting of the same name.
+  deploy:
+    docker:
+      - image: cimg/node:24
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    steps:
+      - checkout
+      - run:
+          name: Stop here unless deploys are switched on
+          command: |
+            if [ "${DEPLOY_ENABLED:-false}" != "true" ]; then
+              echo "DEPLOY_ENABLED is not \"true\" in the kindred-deploy context; not deploying."
+              circleci-agent step halt
+            fi
+      # The marker's version is the short commit SHA: it names the exact code,
+      # and the rollback/deploy pipelines resolve it straight back to a commit.
+      - run:
+          name: Plan the release
+          command: |
+            circleci run release plan kindred-app-release \
+              --environment-name=production \
+              --component-name=kindred-coach \
+              --target-version="${CIRCLE_SHA1:0:7}"
+      - run:
+          name: Migrate, build, deploy, health check
+          command: bash .buildkite/steps/deploy.sh
+      - run:
+          name: Mark the release running
+          command: circleci run release update kindred-app-release --status=running
+      # SUCCESS is not set here: the release job below owns it, after the
+      # validation window. FAILED is set so a broken deploy shows up at once.
+      - run:
+          name: Mark the release failed
+          command: circleci run release update kindred-app-release --status=FAILED
+          when: on_fail
+
+  # Copies every branch and tag to GitLab, with Buildkite's script. The SSH key
+  # and settings live in the kindred-mirror context; main only, so a pull
+  # request can never run its own version of the script with the key present.
+  mirror:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - run:
+          name: Mirror to GitLab
+          command: bash .buildkite/steps/mirror.sh
+
+  # The release job: owns the release's SUCCESS after the validation window,
+  # and rolls back automatically (via .circleci/rollback.yml, once designated)
+  # when validation fails.
+  release-kindred-coach:
+    type: release
+    plan_name: kindred-app-release
+    validation:
+      enabled: true
+      auto_rollback_on_failure: true
 
 workflows:
   version: 2
@@ -53,3 +172,27 @@ workflows:
           filters:
             tags:
               ignore: /.*
+      - test:
+          filters:
+            tags:
+              ignore: /.*
+      # Deploys: pushes to main only — never a run someone started by hand or
+      # through the API (same rule as Buildkite's build.source_event == "push").
+      # serial-group keeps deploys one at a time, in order, org-wide; a deploy
+      # from an older pipeline is skipped if a newer one is already queued.
+      - deploy:
+          context: kindred-deploy
+          requires:
+            - check
+            - test
+          serial-group: << pipeline.project.slug >>/deploy-production
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+      - release-kindred-coach:
+          requires:
+            - deploy
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+      # The mirror runs beside the deploy, as in Buildkite: a mirror failure
+      # fails the build but never blocks or delays the deploy.
+      - mirror:
+          context: kindred-mirror
+          filters: pipeline.git.branch == "main"
