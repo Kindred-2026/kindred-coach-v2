@@ -17,13 +17,17 @@ export class Auth0ManagementError extends Error {
 const ANSWER_TIMEOUT = 10 * 1000;
 
 /**
- * Removes a person's login from Auth0. Succeeds if the login is already gone.
- *
- * The app's own Auth0 application must be authorised for the Auth0 Management API
- * with the `delete:users` permission (see the README). `AUTH0_DOMAIN` must be the
- * tenant's own domain, not a custom login domain.
+ * Asks Auth0 for a Management API token using the app's own client credentials.
+ * Auth0 counts issued tokens against a monthly allowance, so callers cache the
+ * answer (see `createAuth0Management`). `AUTH0_DOMAIN` must be the tenant's own
+ * domain, not a custom login domain.
  */
-export async function deleteAuth0User(
+interface ManagementToken {
+  token: string;
+  expiresIn: number;
+}
+
+async function requestManagementToken(
   config: Auth0Config,
   fetchImpl: typeof fetch,
 ): Promise<ManagementToken> {
