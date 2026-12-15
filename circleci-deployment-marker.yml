@@ -186,11 +186,11 @@ workflows:
             - check
             - test
           serial-group: << pipeline.project.slug >>/deploy-production
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.trigger.type == "webhook"
       - release-kindred-coach:
           requires:
             - deploy
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.trigger.type == "webhook"
       # The mirror runs beside the deploy, as in Buildkite: a mirror failure
       # fails the build but never blocks or delays the deploy.
       - mirror:
