@@ -1,0 +1,49 @@
+# The rollback pipeline: what CircleCI runs when someone picks "Rollback to
+# this version" in the Deploys UI, and what automatic rollback triggers when
+# release validation fails. It must be designated as the project's rollback
+# pipeline in Project Settings -> Deploys for either to happen.
+#
+# CircleCI fills in << pipeline.deploy.* >> from the deploy marker that is
+# being rolled back to; target_version is the short commit SHA the deploy job
+# planned with. Rollback redeploys that commit's code and NEVER touches the
+# database: a migration that cannot serve the older code needs a forward fix.
+version: 2.1
+
+jobs:
+  rollback:
+    docker:
+      - image: cimg/node:24
+    environment:
+      CI: "true"
+      NPM_CONFIG_PREFIX: /home/circleci/.npm-global
+      PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      TARGET_VERSION: << pipeline.deploy.target_version >>
+    steps:
+      - checkout
+      - run:
+          name: Plan the rollback release
+          command: |
+            circleci run release plan kindred-rollback \
+              --environment-name=<< pipeline.deploy.environment_name >> \
+              --component-name=<< pipeline.deploy.component_name >> \
+              --target-version=<< pipeline.deploy.target_version >>
+      - run:
+          name: Build and deploy the target commit (no migrations)
+          command: bash .circleci/scripts/deploy-version.sh
+      - run:
+          name: Mark the rollback succeeded
+          command: circleci run release update kindred-rollback --status=SUCCESS
+          when: on_success
+      - run:
+          name: Mark the rollback failed
+          command: circleci run release update kindred-rollback --status=FAILED
+          when: on_fail
+
+workflows:
+  rollback:
+    jobs:
+      - rollback:
+          context: kindred-deploy
+          # One deploy or rollback at a time, in the same queue as the push
+          # deploys in .circleci/config.yml.
+          serial-group: << pipeline.project.slug >>/deploy-production

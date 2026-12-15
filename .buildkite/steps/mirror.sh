@@ -24,10 +24,20 @@ if ! command -v ssh > /dev/null; then
   exit 1
 fi
 
-if ! key="$(buildkite-agent secret get GITLAB_MIRROR_SSH_KEY)"; then
-  echo "^^^ +++"
-  echo "Could not read the Buildkite secret GITLAB_MIRROR_SSH_KEY (see the README, \"GitLab mirror\")."
-  exit 1
+# The key comes from Buildkite's secret store there, and from the kindred-mirror
+# context's environment on CircleCI.
+if command -v buildkite-agent > /dev/null; then
+  if ! key="$(buildkite-agent secret get GITLAB_MIRROR_SSH_KEY)"; then
+    echo "^^^ +++"
+    echo "Could not read the Buildkite secret GITLAB_MIRROR_SSH_KEY (see the README, \"GitLab mirror\")."
+    exit 1
+  fi
+else
+  key="${GITLAB_MIRROR_SSH_KEY:-}"
+  if [ -z "$key" ]; then
+    echo "GITLAB_MIRROR_SSH_KEY is not set (see the README, \"GitLab mirror\")."
+    exit 1
+  fi
 fi
 
 # The key lives in a folder only this run can read, and is removed when the run ends.
