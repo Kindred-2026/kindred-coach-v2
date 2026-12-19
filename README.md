@@ -1087,26 +1087,40 @@ proves nothing about the new one. The Worker learns its own version id from the
 from the file `wrangler deploy` writes (`WRANGLER_OUTPUT_FILE_PATH`). The check only
 proves the new Worker runs and the database answers `select 1`.
 
-### CircleCI additionally
+### CircleCI (production deployer)
 
-CircleCI can run the same check gate as a second provider. It never deploys:
-Buildkite stays the only place that ships to production.
+CircleCI runs the check gate and the test suite on every branch, and deploys to
+production on pushes to `main`. The deploy job reuses `.buildkite/steps/deploy.sh`, so
+the deploy logic is the same as Buildkite's. `.circleci/deploy.yml` (promote a version)
+and `.circleci/rollback.yml` (roll back to a version) are the pipelines the Deploys
+page runs. A rollback redeploys the older commit's code and never touches the database.
 
-1. The config is in this change. The job runs `.buildkite/steps/check.sh` in Node 24
-   beside Postgres 18, so it checks the same things as the Buildkite check step:
-   lint, types, tests, build, and that the generated migrations match the schema.
-2. In CircleCI, add the GitHub repository as a project. Connect the GitHub app or
-   OAuth, choose the repository, and turn on "build for all branches" if you want
-   pushes to non-default branches to run too. The config skips tag builds, matching
-   the Buildkite check step.
-3. The job needs no secrets and no deploy credentials. Do not add a deploy job or
-   copy the Buildkite deploy secrets into CircleCI.
-4. Both providers then run on every pull request and push to a branch. That is
-   deliberate redundancy, but it doubles CI minutes. Add both to branch protection
-   only if you want both to block a merge; otherwise leave CircleCI advisory.
-5. To stop the duplicate cost, disable the CircleCI project or the Buildkite pipeline
-   at the provider. Do not delete the config or pipeline file; the other provider
-   still gates the change.
+Nothing deploys until `DEPLOY_ENABLED` is `"true"` in the `kindred-deploy` context.
+While it is `"false"`, the `release-kindred-coach` job on `main` fails because no
+release was planned. That is expected and goes away at cutover.
+
+Cutover, in order:
+
+1. In **Organization Settings > Contexts**, add to `kindred-deploy`:
+   `DATABASE_MIGRATE_URL`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (and check
+   `APP_BASE_URL`). Add to `kindred-mirror`: `GITLAB_MIRROR_SSH_KEY`,
+   `GITLAB_MIRROR_URL`, `GITLAB_KNOWN_HOSTS`. Restrict both contexts to the people
+   allowed to deploy.
+2. In **Project Settings > Project Setup**, add two pipeline definitions pointing at
+   `.circleci/deploy.yml` and `.circleci/rollback.yml` on `main`, with no triggers.
+3. In **Project Settings > Deploys**, choose the first as the deploy pipeline and the
+   second as the rollback pipeline. Automatic rollback on failed validation needs this.
+4. Set Buildkite's `DEPLOY_ENABLED` to `"false"`, then CircleCI's to `"true"`, in the
+   same sitting. Never leave both on, or both will deploy.
+5. Push a small change to `main` and watch check, test, deploy and
+   `release-kindred-coach` go green, and the release appear on the Deploys page.
+6. From the Deploys page, roll back to the previous version, then promote the current
+   one again, to prove both pipelines work.
+7. Decide on Buildkite: remove its webhook, or keep it for checks only.
+
+The deploy filter is `pipeline.event.name == "push"`, which excludes manual and API
+runs. Do not filter on `pipeline.trigger.type == "webhook"`: for this GitHub App project
+a push reports `github_app`, and `webhook` means a custom webhook only.
 
 The Buildkite account connection is in "Buildkite and GitHub" above: create the
 pipeline, upload `.buildkite/pipeline.yml`, set the four settings and the secrets,
