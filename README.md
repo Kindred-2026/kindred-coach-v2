@@ -1117,7 +1117,8 @@ Cutover, in order:
 6. From the Deploys page, roll back to the previous version, then promote the current
    one again, to prove both pipelines work.
 7. Decide on Buildkite: remove its webhook, or keep it for checks only. (Done on
-   2026-12-19: the Buildkite webhook was removed from GitHub; CircleCI deploys.)
+   2026-12-19: the Buildkite webhook was removed from GitHub, and CircleCI is the
+   only deployer.)
 
 The deploy filter is `pipeline.event.name == "push"`, which excludes manual and API
 runs. Do not filter on `pipeline.trigger.type == "webhook"`: for this GitHub App project
