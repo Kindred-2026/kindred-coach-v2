@@ -178,6 +178,10 @@ workflows:
               ignore: /.*
       # Deploys: pushes to main only — never a run someone started by hand or
       # through the API (same rule as Buildkite's build.source_event == "push").
+      # pipeline.event.name is "push" for a GitHub push and "api" for a manual
+      # or API run. Do not use pipeline.trigger.type here: for this GitHub App
+      # project a push reports "github_app", and "webhook" means a custom
+      # webhook only, so a "webhook" filter silently drops every deploy.
       # serial-group keeps deploys one at a time, in order, org-wide; a deploy
       # from an older pipeline is skipped if a newer one is already queued.
       - deploy:
@@ -186,11 +190,11 @@ workflows:
             - check
             - test
           serial-group: << pipeline.project.slug >>/deploy-production
-          filters: pipeline.git.branch == "main" and pipeline.trigger.type == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       - release-kindred-coach:
           requires:
             - deploy
-          filters: pipeline.git.branch == "main" and pipeline.trigger.type == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       # The mirror runs beside the deploy, as in Buildkite: a mirror failure
       # fails the build but never blocks or delays the deploy.
       - mirror:
