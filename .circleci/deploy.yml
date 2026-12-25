@@ -49,11 +49,11 @@ workflows:
   deploy:
     jobs:
       - deploy:
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       - deploy-release:
           requires:
             - deploy
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       - cancel-deploy:
           requires:
             - deploy:
