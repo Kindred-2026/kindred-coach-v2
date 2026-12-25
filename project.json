@@ -1,0 +1,60 @@
+{
+  "name": "kindred-coach",
+  "root": ".",
+  "$schema": "./node_modules/nx/schemas/project-schema.json",
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "pnpm exec biome check ."
+      },
+      "inputs": [
+        "{workspaceRoot}/**/*",
+        "!{workspaceRoot}/node_modules/**/*",
+        "!{workspaceRoot}/.nx/**/*",
+        "!{workspaceRoot}/**/dist/**/*",
+        "!{workspaceRoot}/**/.wrangler/**/*",
+        "!{workspaceRoot}/**/migrations/**/*",
+        "!{workspaceRoot}/**/worker-configuration.d.ts"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "pnpm exec vitest run"
+      },
+      "inputs": [
+        "{workspaceRoot}/apps/app/src/**/*",
+        "{workspaceRoot}/apps/app/test/**/*",
+        "{workspaceRoot}/apps/app/package.json",
+        "{workspaceRoot}/packages/db/src/**/*",
+        "{workspaceRoot}/packages/db/migrations/**/*",
+        "{workspaceRoot}/packages/db/package.json",
+        "{workspaceRoot}/test/**/*",
+        "{workspaceRoot}/vitest.config.ts",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/pnpm-lock.yaml",
+        "{workspaceRoot}/tsconfig.base.json",
+        "{workspaceRoot}/tsconfig.json"
+      ]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "pnpm exec tsc --noEmit"
+      },
+      "inputs": [
+        "{workspaceRoot}/test/**/*",
+        "{workspaceRoot}/vitest.config.ts",
+        "{workspaceRoot}/tsconfig.json",
+        "{workspaceRoot}/tsconfig.base.json",
+        "{workspaceRoot}/packages/db/src/**/*",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/pnpm-lock.yaml"
+      ]
+    }
+  }
+}

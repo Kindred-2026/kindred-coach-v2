@@ -1129,6 +1129,48 @@ pipeline, upload `.buildkite/pipeline.yml`, set the four settings and the secret
 and add the GitHub webhook. The pipeline file is already in `main`; if your checkout
 predates it, merge that change first.
 
+### Nx Cloud CI
+
+The repository is an Nx workspace (`nx.json`, `project.json`), which gives every check a
+cache key: a task whose inputs have not changed is restored from the Nx Cloud cache
+instead of running again. The checks are unchanged — each target runs the command its
+`package.json` script runs — and `.buildkite/steps/check.sh` still defines the gate.
+
+| Nx target                     | Runs                                              |
+| ----------------------------- | ------------------------------------------------- |
+| `kindred-coach:lint`          | `biome check .`                                   |
+| `kindred-coach:typecheck`     | `tsc --noEmit` over `test` and `vitest.config.ts` |
+| `@kindred/app:typecheck`      | `wrangler types` and both app type checks         |
+| `@kindred/db:typecheck`       | `tsc --noEmit` over the database package          |
+| `@kindred/app:build`          | `vite build`                                      |
+| `@kindred/db:migration-check` | the migration drift check (`check-migrations.sh`) |
+| `kindred-coach:test`          | `vitest run` against Postgres 18                  |
+
+Run the whole gate the way CI does, from the repository root with Postgres up:
+
+```sh
+pnpm exec nx affected -t lint typecheck build migration-check test
+```
+
+`.nx/pipelines/ci.yaml` is the Nx Cloud CI pipeline for pull requests and pushes to
+`main`. It runs that same set of targets on one machine. The suite is a single Vitest
+run against one database with `fileParallelism` off, so workers would add startup cost,
+not save time; the cache is where the pipeline gains. Nx Cloud CI has no service
+containers yet, so the pipeline installs and starts Postgres 18 itself — the migrations
+use `uuidv7()`, which older majors do not have.
+
+**Not switched on yet.** Nx Cloud CI only starts a run once the repository is connected
+to an Nx Cloud workspace through the Nx Cloud GitHub App. Until then, CircleCI remains
+the gate and the deployer, and nothing here changes what merges or deploys. To finish:
+
+1. Connect the workspace (`npx nx-cloud onboard` from a checkout, or the Nx Cloud UI).
+   That adds `nxCloudId` to `nx.json`; commit it.
+2. Watch the first run on a pull request. It is the first time the Postgres step and the
+   image's tooling run, so treat it as the moment those get proved.
+3. Only then decide whether Nx Cloud CI replaces CircleCI's `check` and `test` jobs.
+   Both must not stay required for the same commit, and the deploy jobs that wait on
+   them have to be pointed at the new status.
+
 ### 8. GitLab mirror
 
 GitHub is the source of truth; GitLab gets a copy of every branch and tag each time
