@@ -17,3 +17,8 @@ worker-configuration.d.ts
 !.dev.vars.example
 
 .DS_Store
+
+# Nx cache and workspace data (Nx Cloud CI keeps its own copies)
+.nx/cache
+.nx/workspace-data
+.nx/migrate-runs

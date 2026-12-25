@@ -1,0 +1,4 @@
+{
+    "remote.SSH.defaultForwardedPorts": [],
+    "nxConsole.nxWorkspacePath": ".vscode"
+}

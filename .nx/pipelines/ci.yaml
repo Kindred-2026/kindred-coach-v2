@@ -1,0 +1,68 @@
+# What Nx Cloud CI runs for every pull request and every push to main.
+#
+# This is the same gate `.buildkite/steps/check.sh` runs — lint, types, tests, build
+# and the migration drift check — expressed as Nx targets so unchanged work comes
+# from the Nx Cloud cache instead of running again. Every command below is the one a
+# package.json script runs; this file only decides what CI runs and when.
+#
+# One machine (workers: false). The suite is a single Vitest run that touches one
+# database with fileParallelism off, so splitting it across workers would add startup
+# cost and idle credits rather than save wall time. Caching is where this pipeline wins.
+#
+# Nx Cloud CI supplies NX_BASE, NX_HEAD and NX_CLOUD_ACCESS_TOKEN, and the checkout
+# fetches the history `nx affected` needs, so neither is configured here.
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  pushes:
+    event: PUSH
+    branches: [main]
+
+jobs:
+  main:
+    name: Lint, types, tests, build
+    # Same image the starter workflow used: Ubuntu 24.04 with the Node major that
+    # .node-version asks for.
+    resource-class: docker_linux_amd64/large
+    image: ubuntu24.04-node24.22-v3
+    timeout-minutes: 30
+    workers: false
+    # Pinned to the commit behind v6.2: Nx Cloud CI refuses a floating tag and asks
+    # for a full 40-character SHA.
+    init-steps:
+      - name: Checkout
+        uses: nx-cloud/checkout@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
+      - name: Install Node
+        uses: nx-cloud/install-node@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
+        with:
+          cache: auto
+          cache_base_branch: main
+      - name: Install Node Modules
+        uses: nx-cloud/install-node-modules@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
+    steps:
+      # Nx Cloud CI has no service containers yet, so the database the tests need is
+      # installed and started here. It has to be Postgres 18: the migrations use
+      # uuidv7(), which older majors do not provide.
+      - name: Start Postgres 18
+        run: |
+          set -euo pipefail
+          # The image may run as root or as a user with sudo; use whichever is there.
+          if [ "$(id -u)" -eq 0 ]; then as_root() { "$@"; }; else as_root() { sudo "$@"; }; fi
+          as_root install -d /usr/share/postgresql-common/pgdg
+          as_root curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | as_root tee /etc/apt/sources.list.d/pgdg.list
+          as_root apt-get update
+          as_root apt-get install -y --no-install-recommends postgresql-18
+          as_root pg_ctlcluster 18 main start || as_root service postgresql start
+          # The role compose.yaml and the test harness expect. Superuser because the
+          # suite drops and recreates its own database before each run.
+          as_root su postgres -c "psql -v ON_ERROR_STOP=1 -c \"create role kindred login superuser password 'kindred'\""
+      # Every target here is the command the gate runs, so a cache miss behaves
+      # exactly like CI does today.
+      - name: Affected tasks
+        run: pnpm exec nx affected -t lint typecheck build migration-check test

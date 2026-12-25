@@ -46,7 +46,6 @@ jobs:
     validation:
       enabled: true
 
-
 workflows:
   rollback:
     jobs:
@@ -59,4 +58,4 @@ workflows:
       - cancel-deploy-rollback:
           requires:
             - deploy-rollback:
-              - canceled
+                - canceled
