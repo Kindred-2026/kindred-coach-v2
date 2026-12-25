@@ -44,16 +44,17 @@ jobs:
       enabled: true
       auto_rollback_on_failure: true
 
+
 workflows:
   deploy:
     jobs:
       - deploy:
-          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
       - deploy-release:
           requires:
             - deploy
-          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
       - cancel-deploy:
           requires:
             - deploy:
-                - canceled
+              - canceled
