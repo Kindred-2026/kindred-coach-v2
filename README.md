@@ -1153,11 +1153,14 @@ pnpm exec nx affected -t lint typecheck build migration-check test
 ```
 
 `.nx/pipelines/ci.yaml` is the Nx Cloud CI pipeline for pull requests and pushes to
-`main`. It runs that same set of targets on one machine. The suite is a single Vitest
-run against one database with `fileParallelism` off, so workers would add startup cost,
-not save time; the cache is where the pipeline gains. Nx Cloud CI has no service
-containers yet, so the pipeline installs and starts Postgres 18 itself — the migrations
-use `uuidv7()`, which older majors do not have.
+`main`. It runs that same set of targets and shares them out to workers, extra machines
+set up like the job's own: one for a small change, two for a medium one, three for a
+large one. The suite is a single Vitest run against one database with `fileParallelism`
+off, so workers do not split it; they run the other six targets on other machines while
+it runs, and the cache still decides what runs at all. Nx Cloud CI has no service
+containers yet, so every machine installs and starts Postgres 18 itself, in the job's
+`init-steps`, which workers run too — the migrations use `uuidv7()`, which older majors
+do not have.
 
 **Not switched on yet.** Nx Cloud CI only starts a run once the repository is connected
 to an Nx Cloud workspace through the Nx Cloud GitHub App. Until then, CircleCI remains
@@ -1167,8 +1170,8 @@ the gate and the deployer, and nothing here changes what merges or deploys. To f
    does not let a clone read the cache: sign in with `npx nx-cloud login` to get that,
    and check the repository is bound to the workspace through the Nx Cloud GitHub App.
    Without the app binding, no run starts.
-2. Watch the first run on a pull request. It is the first time the Postgres step and the
-   image's tooling run, so treat it as the moment those get proved.
+2. Watch the first run on a pull request. It is the first time the Postgres step, the
+   image's tooling and the workers run, so treat it as the moment those get proved.
 3. Only then decide whether Nx Cloud CI replaces CircleCI's `check` and `test` jobs.
    Both must not stay required for the same commit, and the deploy jobs that wait on
    them have to be pointed at the new status.

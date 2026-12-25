@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
 # What Nx Cloud CI runs for every pull request and every push to main.
 #
 # This is the same gate `.buildkite/steps/check.sh` runs — lint, types, tests, build
@@ -5,9 +6,10 @@
 # from the Nx Cloud cache instead of running again. Every command below is the one a
 # package.json script runs; this file only decides what CI runs and when.
 #
-# One machine (workers: false). The suite is a single Vitest run that touches one
-# database with fileParallelism off, so splitting it across workers would add startup
-# cost and idle credits rather than save wall time. Caching is where this pipeline wins.
+# The tasks of the `nx affected` command are shared out to workers: extra machines set
+# up like the job's own. The suite is a single Vitest run that touches one database
+# with fileParallelism off, so workers do not split it; they run lint, the type checks,
+# the build and the migration check on other machines while it runs.
 #
 # Nx Cloud CI supplies NX_BASE, NX_HEAD and NX_CLOUD_ACCESS_TOKEN, and the checkout
 # fetches the history `nx affected` needs, so neither is configured here.
@@ -28,7 +30,15 @@ jobs:
     resource-class: docker_linux_amd64/large
     image: ubuntu24.04-node24.22-v3
     timeout-minutes: 30
-    workers: false
+    # How many workers start depends on how much of the workspace a change touches.
+    # Three at most: the whole gate is seven tasks, and the suite is one of them.
+    workers:
+      small: 1
+      medium: 2
+      large: 3
+    # Workers run these init-steps and never the job's steps, so everything a task
+    # needs is set up here.
+    #
     # Pinned to the commit behind v6.2: Nx Cloud CI refuses a floating tag and asks
     # for a full 40-character SHA.
     init-steps:
@@ -41,10 +51,10 @@ jobs:
           cache_base_branch: main
       - name: Install Node Modules
         uses: nx-cloud/install-node-modules@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
-    steps:
       # Nx Cloud CI has no service containers yet, so the database the tests need is
-      # installed and started here. It has to be Postgres 18: the migrations use
-      # uuidv7(), which older majors do not provide.
+      # installed and started here, on every machine: the test task can be handed to
+      # any of them. It has to be Postgres 18: the migrations use uuidv7(), which
+      # older majors do not provide.
       - name: Start Postgres 18
         run: |
           set -euo pipefail
@@ -62,6 +72,7 @@ jobs:
           # The role compose.yaml and the test harness expect. Superuser because the
           # suite drops and recreates its own database before each run.
           as_root su postgres -c "psql -v ON_ERROR_STOP=1 -c \"create role kindred login superuser password 'kindred'\""
+    steps:
       # Every target here is the command the gate runs, so a cache miss behaves
       # exactly like CI does today.
       - name: Affected tasks
