@@ -20,8 +20,7 @@ export interface OutgoingEmail {
  * so the rest of this run would fail the same way.
  */
 export type SendResult =
-  | { ok: true }
-  | { ok: false; code: string; again: boolean; gone: boolean; halt?: boolean };
+  { ok: true } | { ok: false; code: string; again: boolean; gone: boolean; halt?: boolean };
 
 export interface EmailSender {
   send(message: OutgoingEmail): Promise<SendResult>;
