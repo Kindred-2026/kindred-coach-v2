@@ -17,7 +17,7 @@
     "@kindred/db": "workspace:*",
     "@tanstack/react-query": "^5.108.9",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23",
+    "hono": "^5.0.4",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
