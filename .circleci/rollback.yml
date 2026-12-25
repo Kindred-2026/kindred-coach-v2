@@ -46,16 +46,17 @@ jobs:
     validation:
       enabled: true
 
+
 workflows:
   rollback:
     jobs:
       - deploy-rollback:
-          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
       - deploy-rollback-release:
           requires:
             - deploy-rollback
-          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
       - cancel-deploy-rollback:
           requires:
             - deploy-rollback:
-                - canceled
+              - canceled
