@@ -51,11 +51,11 @@ workflows:
   rollback:
     jobs:
       - deploy-rollback:
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       - deploy-rollback-release:
           requires:
             - deploy-rollback
-          filters: pipeline.git.branch == "main" and pipeline.trigger_source == "webhook"
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
       - cancel-deploy-rollback:
           requires:
             - deploy-rollback:
