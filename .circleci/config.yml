@@ -200,4 +200,3 @@ workflows:
       - mirror:
           context: kindred-mirror
           filters: pipeline.git.branch == "main"
-               
