@@ -96,25 +96,6 @@ jobs:
             # command needs the vitest binary in node_modules.
             source .buildkite/steps/node-setup.sh
             circleci testsuite run "ci tests"
-            jobs:
-  run-tests-protected:
-    - ...
-  run-tests-prs:
-    - ...
-
-workflows:
-  my-workflow:
-    jobs:
-      - run-tests-protected:
-          context:
-            - protected-branches
-          filters:
-            branches:
-              only: main
-      - run-tests-prs:
-          filters:
-            branches:
-              ignore: main
 
   # Puts the commit that was just checked into production, reusing Buildkite's
   # deploy script unchanged so the deploy logic cannot drift between providers.
