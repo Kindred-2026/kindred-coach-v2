@@ -1,45 +1,60 @@
-# The deploy pipeline: what CircleCI runs when someone picks "Deploy" /
-# "Promote" for a version in the Deploys UI. It must be designated as the
-# project's deploy pipeline in Project Settings -> Deploys to be offered
-# there. The ordinary path to production stays the push to main
-# (.circleci/config.yml); this pipeline re-deploys a known version by its
-# marker, applying that commit's migrations first (schema first, code second).
 version: 2.1
 
 jobs:
-  deploy-version:
+  deploy:
     docker:
       - image: cimg/node:24
     environment:
       CI: "true"
       NPM_CONFIG_PREFIX: /home/circleci/.npm-global
       PATH: /home/circleci/.npm-global/bin:/home/circleci/bin:/home/circleci/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-      TARGET_VERSION: << pipeline.deploy.target_version >>
+      COMPONENT_NAME: "<< pipeline.deploy.component_name >>"
+      ENVIRONMENT_NAME: "<< pipeline.deploy.environment_name >>"
+      NAMESPACE: "<< pipeline.deploy.namespace >>"
+      TARGET_VERSION: "<< pipeline.deploy.target_version >>"
     steps:
       - checkout
       - run:
           name: Plan the release
           command: |
-            circleci run release plan kindred-promote \
-              --environment-name=<< pipeline.deploy.environment_name >> \
-              --component-name=<< pipeline.deploy.component_name >> \
-              --target-version=<< pipeline.deploy.target_version >>
+            circleci run release plan \
+              --environment-name=${ENVIRONMENT_NAME} \
+              --component-name=${COMPONENT_NAME} \
+              --target-version=${TARGET_VERSION}
       - run:
           name: Migrate, build, deploy, health check
-          command: bash .circleci/scripts/deploy-version.sh --with-migrations
-      - run:
-          name: Mark the release succeeded
-          command: circleci run release update kindred-promote --status=SUCCESS
-          when: on_success
+          command: bash .buildkite/steps/deploy.sh
       - run:
           name: Mark the release failed
-          command: circleci run release update kindred-promote --status=FAILED
+          command: circleci run release update --status=FAILED
           when: on_fail
+  cancel-deploy:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - run:
+          name: Update planned release to CANCELED
+          command: |
+            circleci run release update deploy \
+              --status=CANCELED
+  deploy-release:
+    type: release
+    plan_name: deploy
+    validation:
+      enabled: true
+      auto_rollback_on_failure: true
+
 
 workflows:
   deploy:
     jobs:
-      - deploy-version:
-          context: kindred-deploy
-          # Same queue as push deploys and rollbacks: one at a time, in order.
-          serial-group: << pipeline.project.slug >>/deploy-production
+      - deploy:
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+      - deploy-release:
+          requires:
+            - deploy
+          filters: pipeline.git.branch == "main" and pipeline.event.name == "push"
+      - cancel-deploy:
+          requires:
+            - deploy:
+              - canceled
