@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "defaultBase": "main",
+  "nxCloudId": "6b2ad9db3ac3ed7c0ba98799",
+  "namedInputs": {
+    "production": ["{projectRoot}/**/*", "!{projectRoot}/**/*.test.*", "!{projectRoot}/test/**/*"],
+    "sharedGlobals": [
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/.node-version"
+    ]
+  },
+  "targetDefaults": {
+    "build": {
+      "cache": true,
+      "inputs": ["production", "^production", "sharedGlobals"],
+      "outputs": ["{projectRoot}/dist"]
+    },
+    "typecheck": {
+      "cache": true,
+      "inputs": ["default", "^production", "sharedGlobals"],
+      "outputs": ["{projectRoot}/worker-configuration.d.ts"]
+    }
+  }
+}

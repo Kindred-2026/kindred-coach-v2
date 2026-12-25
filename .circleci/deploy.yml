@@ -44,7 +44,6 @@ jobs:
       enabled: true
       auto_rollback_on_failure: true
 
-
 workflows:
   deploy:
     jobs:
@@ -57,4 +56,4 @@ workflows:
       - cancel-deploy:
           requires:
             - deploy:
-              - canceled
+                - canceled
