@@ -1163,8 +1163,10 @@ use `uuidv7()`, which older majors do not have.
 to an Nx Cloud workspace through the Nx Cloud GitHub App. Until then, CircleCI remains
 the gate and the deployer, and nothing here changes what merges or deploys. To finish:
 
-1. Connect the workspace (`npx nx-cloud onboard` from a checkout, or the Nx Cloud UI).
-   That adds `nxCloudId` to `nx.json`; commit it.
+1. Confirm the connection. `nxCloudId` is set in `nx.json`, and the workspace ID alone
+   does not let a clone read the cache: sign in with `npx nx-cloud login` to get that,
+   and check the repository is bound to the workspace through the Nx Cloud GitHub App.
+   Without the app binding, no run starts.
 2. Watch the first run on a pull request. It is the first time the Postgres step and the
    image's tooling run, so treat it as the moment those get proved.
 3. Only then decide whether Nx Cloud CI replaces CircleCI's `check` and `test` jobs.
