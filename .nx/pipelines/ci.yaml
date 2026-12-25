@@ -66,3 +66,10 @@ jobs:
       # exactly like CI does today.
       - name: Affected tasks
         run: pnpm exec nx affected -t lint typecheck build migration-check test
+         workflows:
+   main:
+     runs-on: linux-large-js
+-    # workers: 3
++    workers: 3
+     steps:
+       - name: Run affected tasks
