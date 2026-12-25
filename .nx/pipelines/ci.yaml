@@ -29,16 +29,18 @@ jobs:
     image: ubuntu24.04-node24.22-v3
     timeout-minutes: 30
     workers: false
+    # Pinned to the commit behind v6.2: Nx Cloud CI refuses a floating tag and asks
+    # for a full 40-character SHA.
     init-steps:
       - name: Checkout
-        uses: nx-cloud/checkout@v6.2
+        uses: nx-cloud/checkout@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
       - name: Install Node
-        uses: nx-cloud/install-node@v6.2
+        uses: nx-cloud/install-node@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
         with:
           cache: auto
           cache_base_branch: main
       - name: Install Node Modules
-        uses: nx-cloud/install-node-modules@v6.2
+        uses: nx-cloud/install-node-modules@7fdf3ea8e4f6939bde72f85a2b387943c89cb9a4 # v6.2
     steps:
       # Nx Cloud CI has no service containers yet, so the database the tests need is
       # installed and started here. It has to be Postgres 18: the migrations use
