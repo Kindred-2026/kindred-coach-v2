@@ -15,7 +15,8 @@
       "!.claude",
       "!.mcp.json",
       "!.idea",
-      "!.vscode"
+      "!.vscode",
+      "!.circleci/info.yml"
     ]
   },
   "formatter": {
