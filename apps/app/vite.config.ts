@@ -5,4 +5,11 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare()],
+  environments: {
+    ssr: {
+      build: {
+        sourcemap: true,
+      },
+    },
+  },
 });

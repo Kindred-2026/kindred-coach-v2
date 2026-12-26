@@ -24,12 +24,5 @@ echo "+++ Build"
 pnpm build
 
 echo "+++ Migration files match the schema"
-# Generating again must change nothing: if it does, the schema was edited without its
-# migration being committed.
-before="$(mktemp -d)"
-cp -R packages/db/migrations/. "$before"
-pnpm db:generate
-if ! diff -r "$before" packages/db/migrations; then
-  echo "The schema has changes with no migration. Run pnpm db:generate and commit the result."
-  exit 1
-fi
+# Shared with the Nx target of the same name, so the check cannot drift between them.
+bash packages/db/check-migrations.sh

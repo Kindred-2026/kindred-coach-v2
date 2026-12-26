@@ -1,0 +1,20 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "@kindred/db",
+  "targets": {
+    "migration-check": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "bash packages/db/check-migrations.sh"
+      },
+      "inputs": [
+        "{projectRoot}/src/**/*",
+        "{projectRoot}/migrations/**/*",
+        "{projectRoot}/check-migrations.sh",
+        "{projectRoot}/package.json",
+        "{workspaceRoot}/pnpm-lock.yaml"
+      ]
+    }
+  }
+}
