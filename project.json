@@ -37,7 +37,10 @@
         "{workspaceRoot}/package.json",
         "{workspaceRoot}/pnpm-lock.yaml",
         "{workspaceRoot}/tsconfig.base.json",
-        "{workspaceRoot}/tsconfig.json"
+        "{workspaceRoot}/tsconfig.json",
+        "{workspaceRoot}/compose.yaml",
+        "{workspaceRoot}/.buildkite/compose.yaml",
+        "{workspaceRoot}/.circleci/config.yml"
       ]
     },
     "typecheck": {
