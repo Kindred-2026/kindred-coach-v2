@@ -1,6 +1,6 @@
 # CircleCI runs the gate (Buildkite's check step plus the suite through Smarter
 # Testing) on every branch, and is the production deployer: pushes to main run
-# migrate -> build -> wrangler deploy -> version-aware health check, tracked
+# migrate -> build -> cf deploy -> version-aware health check, tracked
 # with deploy markers and release validation. .circleci/deploy.yml and
 # .circleci/rollback.yml are the pipelines the Deploys UI triggers.
 version: 2.1
