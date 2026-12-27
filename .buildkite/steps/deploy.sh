@@ -28,21 +28,26 @@ echo "+++ Build"
 pnpm build
 
 echo "+++ Deploy the Worker"
-# Wrangler writes what it did, including the id of the version it deployed, to this file
-# as one JSON object per line.
-deploy_output="$(mktemp)"
-trap 'rm -f "$deploy_output"' EXIT
+# @cloudflare/vite-plugin v2+ outputs .cloudflare/output (Cloudflare Build Output API format),
+# which wrangler deploy refuses to handle. Use cf deploy, which reads that format natively.
 CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$cloudflare_account" \
-  WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
-  pnpm --filter @kindred/app exec wrangler deploy
-version="$(node -e '
-  const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean);
-  const deploy = lines.map((line) => JSON.parse(line)).find((entry) => entry.type === "deploy");
-  process.stdout.write(deploy?.version_id ?? "");
-' "$deploy_output")"
+  pnpm --filter @kindred/app exec cf deploy
+# Retrieve the version id of the deployment that was just made active.
+version="$(CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$cloudflare_account" \
+  pnpm --filter @kindred/app exec wrangler versions list --json 2>/dev/null | \
+  node -e '
+    let text = "";
+    process.stdin.on("data", (chunk) => (text += chunk));
+    process.stdin.on("end", () => {
+      try {
+        const versions = JSON.parse(text);
+        process.stdout.write(versions[0]?.id ?? "");
+      } catch {}
+    });
+  ')"
 if [ -z "$version" ]; then
   echo "^^^ +++"
-  echo "wrangler deploy did not say which version it deployed."
+  echo "Could not determine which version was just deployed."
   exit 1
 fi
 echo "Deployed version $version"
