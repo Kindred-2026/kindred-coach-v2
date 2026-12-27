@@ -34,7 +34,7 @@ CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$cloudflare_acco
   pnpm --filter @kindred/app exec cf deploy
 # Retrieve the version id of the deployment that was just made active.
 version="$(CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$cloudflare_account" \
-  pnpm --filter @kindred/app exec wrangler versions list --json 2>/dev/null | \
+  pnpm --filter @kindred/app exec wrangler versions list --json | \
   node -e '
     let text = "";
     process.stdin.on("data", (chunk) => (text += chunk));
@@ -42,7 +42,8 @@ version="$(CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$clou
       try {
         const versions = JSON.parse(text);
         process.stdout.write(versions[0]?.id ?? "");
-      } catch {}
+      } catch (error) { console.error(error); }
+    });
     });
   ')"
 if [ -z "$version" ]; then
