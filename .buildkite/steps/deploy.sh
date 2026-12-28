@@ -41,9 +41,9 @@ version="$(CLOUDFLARE_API_TOKEN="$cloudflare_token" CLOUDFLARE_ACCOUNT_ID="$clou
     process.stdin.on("end", () => {
       try {
         const versions = JSON.parse(text);
-        process.stdout.write(versions[0]?.id ?? "");
+        // wrangler sorts versions oldest-first, so the version just deployed is last.
+        process.stdout.write(versions.at(-1)?.id ?? "");
       } catch (error) { console.error(error); }
-    });
     });
   ')"
 if [ -z "$version" ]; then
