@@ -1084,7 +1084,7 @@ version just deployed is the one that answers: for about a minute after a releas
 Cloudflare can still answer with the version that was live before, and that one answering
 proves nothing about the new one. The Worker learns its own version id from the
 `version_metadata` binding in `wrangler.jsonc`, and the pipeline learns the deployed one
-from the file `wrangler deploy` writes (`WRANGLER_OUTPUT_FILE_PATH`). The check only
+from `wrangler versions list` queried immediately after `cf deploy`. The check only
 proves the new Worker runs and the database answers `select 1`.
 
 ### CircleCI (production deployer)
