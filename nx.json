@@ -21,5 +21,6 @@
       "inputs": ["default", "^production", "sharedGlobals"],
       "outputs": ["{projectRoot}/worker-configuration.d.ts"]
     }
-  }
+  },
+  "analytics": true
 }
