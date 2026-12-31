@@ -1,5 +1,6 @@
 // Applies pending migrations. Run with: pnpm db:migrate
 // Applied migrations are recorded in drizzle.__drizzle_migrations, so each file runs once.
+import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
@@ -9,7 +10,7 @@ export async function runMigrations(connectionString: string): Promise<void> {
   await client.connect();
   try {
     await migrate(drizzle(client), {
-      migrationsFolder: new URL("../migrations", import.meta.url).pathname,
+      migrationsFolder: fileURLToPath(new URL("../migrations", import.meta.url)),
     });
   } finally {
     await client.end();
