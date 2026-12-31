@@ -18,7 +18,7 @@
     "db:migrate": "pnpm --filter @kindred/db migrate"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@types/node": "^26.6.12",
     "nx": "24.2.1",
     "typescript": "^7.1.2",
