@@ -12,7 +12,7 @@ Automated agents can easily hang or enter retry loops if foreground services are
 ordinary synchronous commands. Follow these rules strictly:
 
 1. **Cloud VMs initialize automatically (`.agents/environment.json`).**
-   - Node.js 24 (`/opt/nvm/current/bin`), `pnpm@10.28.1`, workspace dependencies, Worker types,
+   - Node.js 24 (`/opt/nvm/current/bin`), `pnpm@12.31.0`, workspace dependencies, Worker types,
      `.env`, and a local Docker **Postgres 18** container (`127.0.0.1:5432`) with migrations
      applied are already set up when a cloud environment boots.
    - Setup only migrates automatically when `DATABASE_URL` (inherited or from `.env`) selects the

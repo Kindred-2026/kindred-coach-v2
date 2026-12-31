@@ -2287,7 +2287,7 @@ describe("the webhook Telnyx calls", () => {
     expect((await deliveries()).map((d) => d.userId)).toEqual([await userId(KIM)]);
 
     // Nothing more goes to that phone.
-    await runAt(after(await dueAt(), 1));
+    await runAt(new Date(Date.now() + MINUTE));
     expect(h.telnyx.sent.map((text) => text.to)).toEqual([OTHER_PHONE]);
   });
 

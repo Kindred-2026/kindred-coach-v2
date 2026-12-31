@@ -3,6 +3,7 @@ packages:
   - packages/*
 
 # Only these packages may run install scripts.
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
+allowBuilds:
+  esbuild: true
+  nx: false
+  workerd: true
